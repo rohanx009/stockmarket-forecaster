@@ -4,6 +4,6 @@
   "buildCommand": "cd stock-market-forecaster/frontend && npm run build",
   "outputDirectory": "stock-market-forecaster/frontend/dist",
   "rewrites": [
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/((?!api/|assets/).*)", "destination": "/index.html" }
   ]
 }

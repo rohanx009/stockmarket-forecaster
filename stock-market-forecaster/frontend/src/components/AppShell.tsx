@@ -34,9 +34,12 @@ export function AppShell() {
 
   useEffect(() => {
     Promise.allSettled([getHealth(), getTickers()]).then(([healthResult, tickerResult]) => {
-      setApiOnline(healthResult.status === 'fulfilled' && healthResult.value.status === 'ok')
-      if (tickerResult.status === 'fulfilled') setTickers(tickerResult.value)
-      else setTickerError(getApiErrorMessage(tickerResult.reason))
+      setApiOnline(healthResult.status === 'fulfilled' && healthResult.value?.status === 'ok')
+      if (tickerResult.status === 'fulfilled' && Array.isArray(tickerResult.value)) {
+        setTickers(tickerResult.value)
+      } else if (tickerResult.status === 'rejected') {
+        setTickerError(getApiErrorMessage(tickerResult.reason))
+      }
     })
   }, [])
 

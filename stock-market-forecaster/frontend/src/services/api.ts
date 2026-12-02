@@ -18,12 +18,24 @@ import type {
 const apiBase = import.meta.env.VITE_API_URL?.replace(/\/+$/, '')
 const client = axios.create({ baseURL: apiBase ? `${apiBase}/api` : '/api', timeout: 60_000 })
 
+client.interceptors.response.use((response) => {
+  if (typeof response.data !== 'object' || response.data === null) {
+    throw new Error('Backend API returned an invalid non-JSON response.')
+  }
+  return response
+})
+
 export function getHealth(): Promise<ApiHealth> {
   return client.get<ApiHealth>('/health').then(({ data }) => data)
 }
 
 export function getTickers(): Promise<Ticker[]> {
-  return client.get<{ tickers: Ticker[] }>('/market/tickers').then(({ data }) => data.tickers)
+  return client.get<{ tickers: Ticker[] }>('/market/tickers').then(({ data }) => {
+    if (!Array.isArray(data?.tickers)) {
+      throw new Error('Backend API returned an unexpected ticker payload.')
+    }
+    return data.tickers
+  })
 }
 
 export function getMarketData(ticker: string, start?: string): Promise<MarketDataResponse> {
