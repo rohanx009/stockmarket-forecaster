@@ -15,7 +15,8 @@ import type {
   VolatilityForecast,
 } from '@/types'
 
-const client = axios.create({ baseURL: '/api', timeout: 60_000 })
+const apiBase = import.meta.env.VITE_API_URL?.replace(/\/+$/, '')
+const client = axios.create({ baseURL: apiBase ? `${apiBase}/api` : '/api', timeout: 60_000 })
 
 export function getHealth(): Promise<ApiHealth> {
   return client.get<ApiHealth>('/health').then(({ data }) => data)

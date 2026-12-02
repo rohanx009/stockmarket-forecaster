@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "installCommand": "cd stock-market-forecaster/frontend && npm install",
+  "buildCommand": "cd stock-market-forecaster/frontend && npm run build",
+  "outputDirectory": "stock-market-forecaster/frontend/dist",
+  "rewrites": [
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
+}
