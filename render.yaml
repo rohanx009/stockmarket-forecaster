@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: stockanalysis-api
+    runtime: python
+    rootDir: stock-market-forecaster/backend
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: LOG_LEVEL
+        value: INFO
+      - key: DATABASE_URL
+        value: sqlite:///./forecaster.db
