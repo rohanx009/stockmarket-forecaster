@@ -1,0 +1,38 @@
+# Local AI assistant config
+.agents/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+
+# Node
+node_modules/
+dist/
+
+# Env & DB
+.env
+*.env.local
+*.db
+*.sqlite
+*.sqlite3
+
+# Models & Datasets
+**/trained_models/*.pkl
+**/trained_models/*.h5
+**/trained_models/*.keras
+**/trained_models/*.json
+**/datasets/*.csv
+**/uploaded_datasets/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/settings.json
+.idea/

@@ -1,0 +1,268 @@
+"""
+Backend test suite.
+Run:  pytest tests/ -v
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+from io import BytesIO, StringIO
+from starlette.datastructures import UploadFile
+
+# ── Synthetic OHLCV for unit tests (never used in production) ─────────────────
+
+def make_ohlcv(n: int = 300) -> pd.DataFrame:
+    """Create synthetic OHLCV DataFrame for unit testing only."""
+    np.random.seed(42)
+    dates = pd.date_range("2018-01-01", periods=n, freq="B")
+    prices = 100 + np.cumsum(np.random.randn(n) * 1.5)
+    prices = np.maximum(prices, 10)
+    df = pd.DataFrame({
+        "Open":   prices * (1 + np.random.randn(n) * 0.005),
+        "High":   prices * (1 + np.abs(np.random.randn(n)) * 0.01),
+        "Low":    prices * (1 - np.abs(np.random.randn(n)) * 0.01),
+        "Close":  prices,
+        "Volume": np.random.randint(100_000, 1_000_000, n).astype(float),
+    }, index=dates)
+    df.index.name = "Date"
+    return df
+
+
+# ── Feature engineering tests ─────────────────────────────────────────────────
+
+class TestFeatureEngineering:
+    def setup_method(self):
+        self.df = make_ohlcv(300)
+
+    def test_returns_calculated(self):
+        from app.features.engineering import add_returns
+        out = add_returns(self.df)
+        assert "daily_return" in out.columns
+        assert "log_return" in out.columns
+        # First row should be NaN (no previous close)
+        assert pd.isna(out["daily_return"].iloc[0])
+
+    def test_moving_averages(self):
+        from app.features.engineering import add_moving_averages, add_returns
+        df = add_returns(self.df)
+        out = add_moving_averages(df)
+        for w in [5, 10, 20, 50]:
+            assert f"sma_{w}" in out.columns
+        # SMA 50 should have NaN for first 49 rows
+        assert out["sma_50"].iloc[:49].isna().all()
+        assert pd.notna(out["sma_50"].iloc[50])
+
+    def test_rsi_bounded(self):
+        from app.features.engineering import add_returns, add_rsi
+        df = add_returns(self.df)
+        out = add_rsi(df)
+        valid_rsi = out["rsi_14"].dropna()
+        assert (valid_rsi >= 0).all() and (valid_rsi <= 100).all()
+
+    def test_no_lookahead_in_trend_labels(self):
+        """
+        Trend label for row t must be derived from return at row t+1.
+        No future Close prices may be used for row t's label.
+        """
+        from app.features.engineering import build_features
+        df_feat = build_features(self.df)
+        df_feat["manual_next_return"] = df_feat["daily_return"].shift(-1)
+        df_feat = df_feat.dropna(subset=["trend_label"])
+
+        # UP label should correspond to next return > 0.3 %
+        up_rows = df_feat[df_feat["trend_label"] == 2]
+        if len(up_rows):
+            assert (up_rows["manual_next_return"] > 0.003).all(), \
+                "UP label found on row where next return ≤ 0.3%"
+
+        down_rows = df_feat[df_feat["trend_label"] == 0]
+        if len(down_rows):
+            assert (down_rows["manual_next_return"] < -0.003).all(), \
+                "DOWN label found on row where next return ≥ -0.3%"
+
+    def test_last_row_label_is_nan(self):
+        """Last row trend_label must be NaN (no future data)."""
+        from app.features.engineering import build_features
+        df_feat = build_features(self.df)
+        assert pd.isna(df_feat["trend_label"].iloc[-1]), \
+            "Last row trend_label must be NaN (no future return available)."
+
+
+# ── Preprocessing pipeline tests ──────────────────────────────────────────────
+
+class TestPreprocessingPipeline:
+    def setup_method(self):
+        self.df = make_ohlcv(300)
+
+    def test_chronological_split(self):
+        from app.preprocessing.pipeline import prepare_trend_data
+        data = prepare_trend_data(self.df)
+        n_total = len(data["X_train"]) + len(data["X_val"]) + len(data["X_test"])
+        assert n_total > 0
+
+    def test_scaler_fitted_on_train_only(self):
+        """
+        Verify that scaler's mean is computed only from training data.
+        (If fit on the full data the mean would be significantly different.)
+        """
+        from app.preprocessing.pipeline import prepare_trend_data
+        data = prepare_trend_data(self.df)
+        scaler = data["scaler"]
+        X_all_train = data["X_train"]
+        # Scaler mean should approximately match training column means
+        # (before scaling, transform should shift back ~0 on training set)
+        train_mean_after = data["X_train"].mean(axis=0)
+        # After StandardScaler the mean of training features should be ~0
+        assert np.allclose(train_mean_after, 0, atol=0.1), \
+            f"Training features not centred after scaling: mean = {train_mean_after[:3]}"
+
+    def test_no_data_leakage_dates(self):
+        """Train dates must all be before validation and test dates."""
+        from app.preprocessing.pipeline import prepare_trend_data
+        data = prepare_trend_data(self.df)
+        if len(data["dates_train"]) and len(data["dates_val"]):
+            assert data["dates_train"][-1] < data["dates_val"][0], \
+                "Training dates overlap with validation dates — data leakage!"
+        if len(data["dates_val"]) and len(data["dates_test"]):
+            assert data["dates_val"][-1] < data["dates_test"][0], \
+                "Validation dates overlap with test dates — data leakage!"
+
+
+# ── Volatility model tests ─────────────────────────────────────────────────────
+
+class TestVolatilityModels:
+    def setup_method(self):
+        self.df = make_ohlcv(500)
+        import sys; sys.path.insert(0, ".")
+        from app.features.engineering import build_features
+        df_feat = build_features(self.df)
+        self.log_returns = df_feat["log_return"].dropna().values
+
+    def test_garch_produces_positive_volatility(self):
+        from app.models.volatility_models import fit_garch
+        result = fit_garch(self.log_returns)
+        assert result["vol_1d_ann"] > 0
+        assert result["vol_5d_ann"] > 0
+
+    def test_naive_baseline(self):
+        from app.models.volatility_models import naive_persistence_vol
+        result = naive_persistence_vol(self.log_returns)
+        assert result["vol_1d_ann"] > 0
+
+    def test_moving_average_baseline(self):
+        from app.models.volatility_models import moving_average_vol
+        result = moving_average_vol(self.log_returns)
+        assert result["vol_1d_ann"] > 0
+
+
+# ── Evaluation metrics tests ───────────────────────────────────────────────────
+
+class TestEvaluationMetrics:
+    def test_classification_metrics(self):
+        from app.evaluation.metrics import classification_metrics
+        y_true = np.array([0, 1, 2, 0, 1, 2])
+        y_pred = np.array([0, 1, 2, 1, 1, 0])
+        m = classification_metrics(y_true, y_pred)
+        assert 0 <= m["accuracy"] <= 1
+        assert "confusion_matrix" in m
+        assert "f1_macro" in m
+
+    def test_rmse_mae_qlike(self):
+        from app.evaluation.metrics import mae, qlike, rmse
+        y_true = np.array([0.01, 0.02, 0.015])
+        y_pred = np.array([0.011, 0.019, 0.016])
+        assert rmse(y_true, y_pred) > 0
+        assert mae(y_true, y_pred) > 0
+        # QLIKE is defined (no division by zero)
+        assert qlike(y_true, y_pred) > 0
+
+
+# ── CSV validation tests ───────────────────────────────────────────────────────
+
+class TestCSVValidation:
+    def test_valid_csv(self):
+        from app.data.fetcher import validate_csv
+        df = pd.DataFrame({
+            "Date": pd.date_range("2020-01-01", periods=100, freq="B").strftime("%Y-%m-%d"),
+            "Open": np.random.uniform(100, 200, 100),
+            "High": np.random.uniform(200, 210, 100),
+            "Low":  np.random.uniform(90, 100, 100),
+            "Close": np.random.uniform(100, 200, 100),
+            "Volume": np.random.randint(1000, 10000, 100),
+        })
+        cleaned, warnings = validate_csv(df)
+        assert len(cleaned) == 100
+
+    def test_missing_column_raises(self):
+        from app.data.fetcher import validate_csv
+        df = pd.DataFrame({"Date": ["2020-01-01"], "Open": [100]})
+        with pytest.raises(ValueError, match="missing required columns"):
+            validate_csv(df)
+
+    def test_duplicate_dates_removed(self):
+        from app.data.fetcher import validate_csv
+        df = make_ohlcv(51).reset_index()
+        df = pd.concat([df.iloc[[0]], df], ignore_index=True)
+        cleaned, warnings = validate_csv(df)
+        assert len(cleaned) == 51
+        assert not cleaned.index.duplicated().any()
+        assert any("duplicate" in w.lower() for w in warnings)
+
+
+@pytest.mark.asyncio
+async def test_market_indicators_include_volume_change(monkeypatch):
+    from app.api import market
+
+    raw_df = make_ohlcv(100)
+    monkeypatch.setattr(market, "fetch_ohlcv", lambda *_args, **_kwargs: raw_df)
+
+    response = await market.get_indicators("TEST", limit=50)
+    expected = round(float(raw_df["Volume"].pct_change().iloc[-1]), 6)
+
+    assert response["data"][-1]["volume_change"] == pytest.approx(expected)
+
+
+@pytest.mark.asyncio
+async def test_csv_upload_is_persisted_and_used_by_market_endpoints(monkeypatch, tmp_path):
+    from app.api import dataset, forecast, market
+    from app.data import upload_store
+
+    monkeypatch.setattr(upload_store, "UPLOAD_DIR", tmp_path)
+    raw_df = make_ohlcv(100).reset_index()
+    csv = StringIO()
+    raw_df.to_csv(csv, index=False)
+    upload_file = UploadFile(
+        filename="prices.csv",
+        file=BytesIO(csv.getvalue().encode("utf-8")),
+    )
+
+    result = await dataset.upload_csv(upload_file, ticker="TESTUPLOAD")
+    market_data = await market.get_market_data(
+        "TESTUPLOAD", start=None, end=None, force_refresh=False
+    )
+    indicators = await market.get_indicators(
+        "TESTUPLOAD", start=None, end=None, limit=50
+    )
+    quality = await dataset.data_quality("TESTUPLOAD", start=None)
+    monkeypatch.setattr(
+        market, "get_ticker_info",
+        lambda _ticker: pytest.fail("Uploaded data should not require Yahoo metadata."),
+    )
+    summary = await market.get_summary("TESTUPLOAD")
+    out_of_range_data = await market.get_market_data(
+        "TESTUPLOAD", start="2024-01-01", end=None, force_refresh=False
+    )
+    trend_result = await forecast.trend_forecast("TESTUPLOAD", start=None)
+    volatility_result = await forecast.volatility_forecast("TESTUPLOAD", start=None)
+
+    assert result["rows"] == 100
+    assert quality["source"] == "Uploaded CSV"
+    assert market_data["source"] == "Uploaded CSV"
+    assert indicators["source"] == "Uploaded CSV (computed locally)"
+    assert market_data["data"][-1]["close"] == pytest.approx(raw_df["Close"].iloc[-1], abs=0.0001)
+    assert indicators["rows"] == 50
+    assert summary["source"] == "Uploaded CSV"
+    assert out_of_range_data["rows"] == 100
+    assert trend_result["ticker"] == "TESTUPLOAD"
+    assert volatility_result["ticker"] == "TESTUPLOAD"

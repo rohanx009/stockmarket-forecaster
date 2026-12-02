@@ -1,0 +1,51 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+env/
+venv/
+.venv/
+*.egg-info/
+.eggs/
+dist/
+build/
+*.so
+.pytest_cache/
+.mypy_cache/
+
+# Node
+node_modules/
+dist/
+.DS_Store
+
+# Env
+.env
+*.env.local
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+
+# Models
+trained_models/*.pkl
+trained_models/*.h5
+trained_models/*.keras
+trained_models/*.json
+backend/trained_models/*.pkl
+backend/trained_models/*.h5
+backend/trained_models/*.keras
+backend/trained_models/*.json
+
+# Datasets
+datasets/*.csv
+backend/uploaded_datasets/
+
+# IDE
+.vscode/settings.json
+.idea/
+
+# OS
+Thumbs.db
