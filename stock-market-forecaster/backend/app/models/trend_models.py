@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 import joblib
 import numpy as np
@@ -15,6 +15,8 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.utils.class_weight import compute_class_weight
 from xgboost import XGBClassifier
+
+from app.models import build_keras_epoch_callback
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +99,15 @@ def _build_lstm_sequences(X: np.ndarray, y: np.ndarray, seq_len: int = 20):
     return np.array(Xs), np.array(ys)
 
 
-def train_lstm(X_train, y_train, X_val=None, y_val=None, seq_len: int = 20, epochs: int = 30):
+def train_lstm(
+    X_train,
+    y_train,
+    X_val=None,
+    y_val=None,
+    seq_len: int = 20,
+    epochs: int = 30,
+    on_epoch_progress: Optional[Callable[[int, int], None]] = None,
+):
     try:
         import tensorflow as tf
         from tensorflow.keras import layers, models
@@ -128,6 +138,9 @@ def train_lstm(X_train, y_train, X_val=None, y_val=None, seq_len: int = 20, epoc
         callbacks = [
             tf.keras.callbacks.EarlyStopping(patience=5, restore_best_weights=True),
         ]
+        epoch_cb = build_keras_epoch_callback(tf, on_epoch_progress, epochs)
+        if epoch_cb is not None:
+            callbacks.append(epoch_cb)
 
         val_data = None
         if X_val is not None and y_val is not None:

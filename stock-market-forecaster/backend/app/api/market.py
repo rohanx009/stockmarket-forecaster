@@ -51,16 +51,29 @@ async def get_market_data(
     except Exception as e:
         raise HTTPException(status_code=503, detail=f"Data provider error: {e}")
 
+    def _finite_or(val, fallback: float) -> float:
+        if val is None:
+            return fallback
+        f = float(val)
+        return f if np.isfinite(f) else fallback
+
     records = []
     for idx, row in df.iterrows():
+        close = float(row["Close"])
+        open_val = _finite_or(row["Open"], close)
+        high_val = _finite_or(row["High"], close)
+        low_val = _finite_or(row["Low"], close)
+        adj_val = _finite_or(row.get("Adj Close", close), close)
+        vol_raw = row["Volume"]
+        vol_val = int(vol_raw) if vol_raw is not None and np.isfinite(float(vol_raw)) else 0
         records.append({
             "date":     idx.strftime("%Y-%m-%d"),
-            "open":     round(float(row["Open"]), 4),
-            "high":     round(float(row["High"]), 4),
-            "low":      round(float(row["Low"]), 4),
-            "close":    round(float(row["Close"]), 4),
-            "adj_close": round(float(row.get("Adj Close", row["Close"])), 4),
-            "volume":   int(row["Volume"]),
+            "open":     round(open_val, 4),
+            "high":     round(high_val, 4),
+            "low":      round(low_val, 4),
+            "close":    round(close, 4),
+            "adj_close": round(adj_val, 4),
+            "volume":   vol_val,
         })
 
     return {
@@ -128,14 +141,22 @@ async def get_indicators(
     records = []
     for idx, row in df_feat.iterrows():
         def _f(val):
-            if val is None or (isinstance(val, float) and np.isnan(val)):
+            if val is None:
                 return None
-            return round(float(val), 6)
+            f = float(val)
+            if not np.isfinite(f):
+                return None
+            return round(f, 6)
+
+        vol_val = row["Volume"]
+        vol_int = int(vol_val) if vol_val is not None and np.isfinite(float(vol_val)) else None
+        tl_val = row.get("trend_label", float("nan"))
+        tl_int = int(tl_val) if tl_val is not None and np.isfinite(float(tl_val)) else None
 
         records.append({
             "date":        idx.strftime("%Y-%m-%d"),
             "close":       _f(row["Close"]),
-            "volume":      int(row["Volume"]) if not np.isnan(row["Volume"]) else None,
+            "volume":      vol_int,
             "daily_return": _f(row.get("daily_return")),
             "log_return":  _f(row.get("log_return")),
             "sma_5":       _f(row.get("sma_5")),
@@ -156,7 +177,7 @@ async def get_indicators(
             "vol_5_ann":   _f(row.get("vol_5_ann")),
             "vol_20_ann":  _f(row.get("vol_20_ann")),
             "volume_change": _f(row.get("volume_change")),
-            "trend_label": int(row["trend_label"]) if not np.isnan(row.get("trend_label", float("nan"))) else None,
+            "trend_label": tl_int,
         })
 
     return {

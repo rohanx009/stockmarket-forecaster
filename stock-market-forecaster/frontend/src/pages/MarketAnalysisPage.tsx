@@ -7,10 +7,14 @@ import { PriceCandlestickChart } from '@/charts/PriceCandlestickChart'
 import { Card, ChartTooltip, DashboardSkeleton, EmptyState, ErrorState, formatNumber, formatPercent, SectionHeading } from '@/components/ui'
 
 export function MarketAnalysisPage() {
-  const { ticker } = useAppContext()
+  const { ticker, theme } = useAppContext()
+  const isLight = theme === 'light'
+  const gridStroke = isLight ? 'rgba(15, 23, 42, 0.08)' : 'rgba(255, 255, 255, 0.05)'
+  const tickFill = isLight ? '#475569' : '#8b9bb0'
   const [indicators, setIndicators] = useState<IndicatorResponse>()
   const [market, setMarket] = useState<MarketDataResponse>()
   const [error, setError] = useState('')
+  const [marketError, setMarketError] = useState('')
   const [loading, setLoading] = useState(true)
   const [chartMode, setChartMode] = useState<'candles' | 'line'>('candles')
 
@@ -18,15 +22,15 @@ export function MarketAnalysisPage() {
     let active = true
     setLoading(true)
     setError('')
+    setMarketError('')
     setIndicators(undefined)
     setMarket(undefined)
-    Promise.all([getIndicators(ticker, 252), getMarketData(ticker, dateYearsAgo(2))]).then(([indicatorResponse, marketResponse]) => {
-      if (active) {
-        setIndicators(indicatorResponse)
-        setMarket(marketResponse)
-      }
-    }).catch((reason: unknown) => {
-      if (active) setError(getApiErrorMessage(reason))
+    Promise.allSettled([getIndicators(ticker, 252), getMarketData(ticker, dateYearsAgo(2))]).then(([indicatorResult, marketResult]) => {
+      if (!active) return
+      if (indicatorResult.status === 'fulfilled') setIndicators(indicatorResult.value)
+      else setError(getApiErrorMessage(indicatorResult.reason))
+      if (marketResult.status === 'fulfilled') setMarket(marketResult.value)
+      else setMarketError(getApiErrorMessage(marketResult.reason))
     }).finally(() => {
       if (active) setLoading(false)
     })
@@ -37,13 +41,13 @@ export function MarketAnalysisPage() {
   const latest = rows[rows.length - 1]
   const chartActions = (
     <div className="segmented-control" role="group" aria-label="Price chart type">
-      <button className={chartMode === 'candles' ? 'segment-active' : ''} onClick={() => setChartMode('candles')}>Candles</button>
-      <button className={chartMode === 'line' ? 'segment-active' : ''} onClick={() => setChartMode('line')}>Line</button>
+      <button type="button" className={chartMode === 'candles' ? 'segment-active' : ''} aria-pressed={chartMode === 'candles'} onClick={() => setChartMode('candles')}>Candles</button>
+      <button type="button" className={chartMode === 'line' ? 'segment-active' : ''} aria-pressed={chartMode === 'line'} onClick={() => setChartMode('line')}>Line</button>
     </div>
   )
 
   return (
-    <div className="page-stack">
+    <div className="page-stack" aria-busy={loading}>
       <SectionHeading eyebrow={`Technical Study · ${ticker}`} title="Market analysis" action={<span className="small-chip">Daily · 252 sessions</span>} />
       {loading && <DashboardSkeleton />}
       {error && <ErrorState message={`Could not load indicators: ${error}`} />}
@@ -62,7 +66,12 @@ export function MarketAnalysisPage() {
                 </div>
               </div>
             </div>
-            {market && indicators && <PriceCandlestickChart market={market.data.slice(-252)} indicators={indicators.data} mode={chartMode} />}
+            {marketError && <ErrorState message={`Price candlestick series unavailable: ${marketError}`} />}
+            {market && indicators ? (
+              <PriceCandlestickChart market={market.data.slice(-252)} indicators={indicators.data} mode={chartMode} theme={theme} />
+            ) : (
+              !marketError && <EmptyState>Price series unavailable.</EmptyState>
+            )}
           </Card>
           <div className="analysis-grid">
             <Card className="chart-card">
@@ -70,9 +79,9 @@ export function MarketAnalysisPage() {
               <div className="chart-wrap chart-medium">
                 <ResponsiveContainer width="100%" height="100%">
                   <ComposedChart data={rows}>
-                    <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
-                    <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: '#66758a', fontSize: 11 }} minTickGap={40} />
-                    <YAxis orientation="right" tickLine={false} axisLine={false} tick={{ fill: '#66758a', fontSize: 11 }} />
+                    <CartesianGrid stroke={gridStroke} vertical={false} />
+                    <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: tickFill, fontSize: 11 }} minTickGap={40} />
+                    <YAxis orientation="right" tickLine={false} axisLine={false} tick={{ fill: tickFill, fontSize: 11 }} />
                     <Tooltip content={<ChartTooltip valueFormatter={(val) => formatNumber(val, 0)} />} />
                     <Bar dataKey="volume" name="Volume" fill="#10b981" fillOpacity={0.6} radius={[2, 2, 0, 0]} />
                   </ComposedChart>
@@ -84,9 +93,9 @@ export function MarketAnalysisPage() {
               <div className="chart-wrap chart-medium">
                 <ResponsiveContainer width="100%" height="100%">
                   <ComposedChart data={rows}>
-                    <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
-                    <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: '#66758a', fontSize: 11 }} minTickGap={40} />
-                    <YAxis domain={[0, 100]} ticks={[30, 50, 70]} tickLine={false} axisLine={false} tick={{ fill: '#66758a', fontSize: 11 }} />
+                    <CartesianGrid stroke={gridStroke} vertical={false} />
+                    <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: tickFill, fontSize: 11 }} minTickGap={40} />
+                    <YAxis domain={[0, 100]} ticks={[30, 50, 70]} tickLine={false} axisLine={false} tick={{ fill: tickFill, fontSize: 11 }} />
                     <ReferenceLine y={70} stroke="rgba(244, 63, 94, 0.35)" strokeDasharray="3 3" />
                     <ReferenceLine y={30} stroke="rgba(16, 185, 129, 0.35)" strokeDasharray="3 3" />
                     <Tooltip content={<ChartTooltip valueFormatter={(val) => formatNumber(val, 2)} />} />
@@ -100,13 +109,13 @@ export function MarketAnalysisPage() {
               <div className="chart-wrap chart-medium">
                 <ResponsiveContainer width="100%" height="100%">
                   <ComposedChart data={rows}>
-                    <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
-                    <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: '#66758a', fontSize: 11 }} minTickGap={40} />
-                    <YAxis orientation="right" tickLine={false} axisLine={false} tick={{ fill: '#66758a', fontSize: 11 }} />
+                    <CartesianGrid stroke={gridStroke} vertical={false} />
+                    <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: tickFill, fontSize: 11 }} minTickGap={40} />
+                    <YAxis orientation="right" tickLine={false} axisLine={false} tick={{ fill: tickFill, fontSize: 11 }} />
                     <Tooltip content={<ChartTooltip valueFormatter={(val) => formatNumber(val, 2)} />} />
                     <Bar dataKey="macd_hist" name="Histogram" fill="#10b981" fillOpacity={0.55} />
-                    <Line dataKey="macd" name="MACD" stroke="#38bdf8" dot={false} strokeWidth={1.6} />
-                    <Line dataKey="macd_signal" name="Signal" stroke="#a78bfa" dot={false} strokeWidth={1.6} />
+                    <Line dataKey="macd" name="MACD" stroke={isLight ? '#0284c7' : '#38bdf8'} dot={false} strokeWidth={1.6} />
+                    <Line dataKey="macd_signal" name="Signal" stroke={isLight ? '#7c3aed' : '#a78bfa'} dot={false} strokeWidth={1.6} />
                   </ComposedChart>
                 </ResponsiveContainer>
               </div>
@@ -116,9 +125,9 @@ export function MarketAnalysisPage() {
               <div className="chart-wrap chart-medium">
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={rows}>
-                    <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
-                    <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: '#66758a', fontSize: 11 }} minTickGap={40} />
-                    <YAxis orientation="right" tickLine={false} axisLine={false} tick={{ fill: '#66758a', fontSize: 11 }} />
+                    <CartesianGrid stroke={gridStroke} vertical={false} />
+                    <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: tickFill, fontSize: 11 }} minTickGap={40} />
+                    <YAxis orientation="right" tickLine={false} axisLine={false} tick={{ fill: tickFill, fontSize: 11 }} />
                     <Tooltip content={<ChartTooltip valueFormatter={(val) => formatPercent(val * 100)} />} />
                     <Area dataKey="vol_20_ann" name="20-day annualized" stroke="#f43f5e" fill="#f43f5e" fillOpacity={0.12} strokeWidth={1.75} dot={false} connectNulls />
                   </AreaChart>

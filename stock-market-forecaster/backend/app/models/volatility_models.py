@@ -4,10 +4,12 @@ Volatility forecasting models: GARCH(1,1), LSTM volatility, baseline.
 from __future__ import annotations
 
 import logging
-from typing import Optional
+from typing import Callable, Optional
 
 import numpy as np
 import pandas as pd
+
+from app.models import build_keras_epoch_callback
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +70,15 @@ def fit_garch(log_returns: np.ndarray) -> dict:
 
 # ── LSTM Volatility ───────────────────────────────────────────────────────────
 
-def train_lstm_volatility(X_train, y_train, X_val=None, y_val=None, seq_len: int = 20, epochs: int = 30):
+def train_lstm_volatility(
+    X_train,
+    y_train,
+    X_val=None,
+    y_val=None,
+    seq_len: int = 20,
+    epochs: int = 30,
+    on_epoch_progress: Optional[Callable[[int, int], None]] = None,
+):
     """Train an LSTM to regress on realised 1-day volatility."""
     try:
         import tensorflow as tf
@@ -101,12 +111,17 @@ def train_lstm_volatility(X_train, y_train, X_val=None, y_val=None, seq_len: int
             if len(X_val_seq):
                 val_data = (X_val_seq, y_val_seq)
 
+        callbacks = [tf.keras.callbacks.EarlyStopping(patience=5, restore_best_weights=True)]
+        epoch_cb = build_keras_epoch_callback(tf, on_epoch_progress, epochs)
+        if epoch_cb is not None:
+            callbacks.append(epoch_cb)
+
         model.fit(
             X_seq, y_seq,
             validation_data=val_data,
             epochs=epochs,
             batch_size=32,
-            callbacks=[tf.keras.callbacks.EarlyStopping(patience=5, restore_best_weights=True)],
+            callbacks=callbacks,
             verbose=0,
         )
         return model, seq_len

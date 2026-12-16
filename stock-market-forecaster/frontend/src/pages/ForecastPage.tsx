@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { ArrowRight, CircleHelp } from 'lucide-react'
+import { ArrowRight, CircleHelp, Play } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type { MarketSummary, TrendForecast, VolatilityForecast } from '@/types'
-import { getApiErrorMessage, getMarketSummary, getTrendForecast, getVolatilityForecast } from '@/services/api'
+import { getApiErrorMessage, getMarketSummary, getTrendForecast, getVolatilityForecast, trainModels } from '@/services/api'
 import { useAppContext } from '@/components/AppShell'
 import { Card, DashboardSkeleton, EmptyState, ErrorState, formatNumber, formatPercent, Gauge, SectionHeading } from '@/components/ui'
 
@@ -16,11 +16,14 @@ export function ForecastPage() {
   const [volatility, setVolatility] = useState<VolatilityForecast>()
   const [errors, setErrors] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
+  const [training, setTraining] = useState(false)
+  const [trainError, setTrainError] = useState('')
 
   useEffect(() => {
     let active = true
     setLoading(true)
     setErrors([])
+    setTrainError('')
     setSummary(undefined)
     setSummaryError('')
     setTrend(undefined)
@@ -37,22 +40,46 @@ export function ForecastPage() {
     return () => { active = false }
   }, [ticker])
 
+  async function handleTrainTrend() {
+    setTraining(true)
+    setTrainError('')
+    try {
+      const response = await trainModels(ticker, 'trend')
+      if (response.results.trend?.error) {
+        setTrainError(response.results.trend.error)
+      } else {
+        const refreshed = await getTrendForecast(ticker)
+        setTrend(refreshed)
+      }
+    } catch (reason) {
+      setTrainError(getApiErrorMessage(reason))
+    } finally {
+      setTraining(false)
+    }
+  }
+
   const prediction = trend?.best_prediction
   const probabilities = prediction?.probabilities
 
   return (
-    <div className="page-stack">
+    <div className="page-stack" aria-busy={loading}>
       <SectionHeading eyebrow={`Model Output · ${ticker}`} title="Forecast analysis" action={<span className="small-chip">Next trading session</span>} />
       {loading && <DashboardSkeleton />}
       {!loading && errors.map((error) => <ErrorState key={error} message={error} />)}
       {summaryError && <p className="inline-note">Market price reference could not be loaded: {summaryError}</p>}
       {!loading && !trend && !volatility && <EmptyState>Forecasts are not available until the API can return valid model output.</EmptyState>}
       {trend && prediction?.label === 'N/A' && (
-        <div className="notice-banner">
-          <span>No trained trend model is available for {ticker}.</span>
-          <Link className="button button-secondary" to="/comparison">Train models on this dataset</Link>
+        <div className="notice-banner" role="status">
+          <span>No trained trend model is available for {ticker}. Train classifiers to populate probabilities.</span>
+          <div className="button-row">
+            <button type="button" className="button button-primary" onClick={() => void handleTrainTrend()} disabled={training}>
+              <Play size={14} aria-hidden="true" />{training ? 'Training models…' : `Train ${ticker} models`}
+            </button>
+            <Link className="button button-secondary" to="/comparison">Evaluation lab</Link>
+          </div>
         </div>
       )}
+      {trainError && <ErrorState message={`Model training failed: ${trainError}`} />}
       {(trend || volatility) && (
         <>
           <div className="forecast-page-grid">
@@ -63,15 +90,23 @@ export function ForecastPage() {
               </div>
               {probabilities ? trendOrder.map((label) => {
                 const probability = probabilities[label] ?? 0
+                const pct = Math.min(100, Math.max(0, probability * 100))
                 return (
                   <div className="probability-row" key={label}>
                     <div className="probability-label">
-                      <span className={`trend-dot trend-dot-${label.toLowerCase()}`} />
-                      {label}
+                      <span className={`trend-dot trend-dot-${label.toLowerCase()}`} aria-hidden="true" />
+                      <span>{label}</span>
                       <strong>{formatPercent(probability * 100)}</strong>
                     </div>
-                    <div className="probability-track">
-                      <span className={`probability-fill fill-${label.toLowerCase()}`} style={{ width: `${Math.min(100, Math.max(0, probability * 100))}%` }} />
+                    <div
+                      className="probability-track"
+                      role="progressbar"
+                      aria-label={`${label} probability`}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={Math.round(pct)}
+                    >
+                      <span className={`probability-fill fill-${label.toLowerCase()}`} style={{ width: `${pct}%` }} />
                     </div>
                   </div>
                 )
@@ -93,7 +128,7 @@ export function ForecastPage() {
                   <div className="forecast-summary-row"><span>Historical annualized reference</span><strong>{formatPercent(volatility.historical_vol_ann * 100)}</strong></div>
                 </div>
               ) : <p className="inline-note">Volatility estimates are unavailable for this request.</p>}
-              <div className="risk-caption"><CircleHelp size={15} /> Bands use annualized volatility scaled by √252 and are illustrative, not price targets.</div>
+              <div className="risk-caption"><CircleHelp size={15} aria-hidden="true" /> Bands use annualized volatility scaled by √252 and are illustrative, not price targets.</div>
             </Card>
           </div>
           {trend && (
@@ -111,7 +146,7 @@ export function ForecastPage() {
             </Card>
           )}
           <Card className="tracker-card">
-            <div className="tracker-icon"><ArrowRight size={17} /></div>
+            <div className="tracker-icon" aria-hidden="true"><ArrowRight size={17} /></div>
             <div>
               <p className="eyebrow">Forecast Tracker</p>
               <h3>Historical forecast vs. actual</h3>

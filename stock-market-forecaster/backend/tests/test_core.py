@@ -224,6 +224,32 @@ async def test_market_indicators_include_volume_change(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_zero_volume_transitions_produce_finite_json_and_forecasts(monkeypatch):
+    import json
+    from app.api import forecast, market
+    from app.preprocessing.pipeline import prepare_trend_data
+
+    raw_df = make_ohlcv(120)
+    raw_df.iloc[80, raw_df.columns.get_loc("Volume")] = 0.0
+    raw_df.iloc[118, raw_df.columns.get_loc("Volume")] = 0.0
+
+    monkeypatch.setattr(market, "fetch_ohlcv", lambda *_args, **_kwargs: raw_df)
+    monkeypatch.setattr(forecast, "fetch_ohlcv", lambda *_args, **_kwargs: raw_df)
+
+    indicators = await market.get_indicators("ZEROVOL", limit=50)
+    serialized = json.dumps(indicators, allow_nan=False)
+    assert "inf" not in serialized.lower()
+    assert indicators["data"][-1]["volume_change"] is None
+
+    prep = prepare_trend_data(raw_df)
+    assert np.isfinite(prep["X_train"]).all()
+    assert np.isfinite(prep["X_test"]).all()
+
+    trend_result = await forecast.trend_forecast("ZEROVOL", start=None)
+    assert trend_result["ticker"] == "ZEROVOL"
+
+
+@pytest.mark.asyncio
 async def test_csv_upload_is_persisted_and_used_by_market_endpoints(monkeypatch, tmp_path):
     from app.api import dataset, forecast, market
     from app.data import upload_store
@@ -266,3 +292,62 @@ async def test_csv_upload_is_persisted_and_used_by_market_endpoints(monkeypatch,
     assert out_of_range_data["rows"] == 100
     assert trend_result["ticker"] == "TESTUPLOAD"
     assert volatility_result["ticker"] == "TESTUPLOAD"
+
+
+@pytest.mark.asyncio
+async def test_model_comparison_job_reports_trained_and_pending_percentages(monkeypatch, tmp_path):
+    import asyncio
+    from fastapi import HTTPException
+    from app.api import model as model_api
+    from app.forecasting import orchestrator
+    from app.models import trend_models
+
+    monkeypatch.setattr(orchestrator, "MODELS_DIR", tmp_path)
+    monkeypatch.setattr(trend_models, "MODELS_DIR", tmp_path)
+
+    raw_df = make_ohlcv(140)
+    monkeypatch.setattr(model_api, "fetch_ohlcv", lambda *_args, **_kwargs: raw_df)
+
+    def fake_train_lstm(X_tr, y_tr, X_va=None, y_va=None, seq_len=20, epochs=20, on_epoch_progress=None):
+        if on_epoch_progress is not None:
+            on_epoch_progress(1, epochs)
+            on_epoch_progress(epochs // 2, epochs)
+            on_epoch_progress(epochs, epochs)
+        return None, seq_len
+
+    monkeypatch.setattr(orchestrator, "train_lstm", fake_train_lstm)
+
+    progress_history = []
+    original_emit = orchestrator._emit_progress
+
+    def capture_emit(callback, step_id, status, progress, stage, detail=None):
+        original_emit(callback, step_id, status, progress, stage, detail=detail)
+
+    monkeypatch.setattr(orchestrator, "_emit_progress", capture_emit)
+
+    start_payload = await model_api.start_model_comparison("JOBTEST")
+    job_id = start_payload["job_id"]
+    assert start_payload["status"] == "running"
+    assert start_payload["progress"] + start_payload["pending"] == 100
+
+    for _ in range(100):
+        snapshot = await model_api.get_training_job_status(job_id)
+        assert snapshot["progress"] + snapshot["pending"] == 100
+        assert 0 <= snapshot["progress"] <= 100
+        if progress_history:
+            assert snapshot["progress"] >= progress_history[-1]
+        progress_history.append(snapshot["progress"])
+        if snapshot["status"] != "running":
+            break
+        await asyncio.sleep(0.05)
+
+    final_snapshot = await model_api.get_training_job_status(job_id)
+    assert final_snapshot["status"] == "completed"
+    assert final_snapshot["progress"] == 100
+    assert final_snapshot["pending"] == 0
+    assert "logistic_regression" in final_snapshot["result"]["comparison"]
+    assert "xgboost" in final_snapshot["result"]["comparison"]
+
+    with pytest.raises(HTTPException) as exc_info:
+        await model_api.get_training_job_status("missing-job-id")
+    assert exc_info.value.status_code == 404

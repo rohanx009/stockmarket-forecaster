@@ -1,9 +1,15 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, Play } from 'lucide-react'
-import type { ModelComparison, ModelMetrics } from '@/types'
-import { getApiErrorMessage, getModelComparison, trainModels } from '@/services/api'
+import type { ModelComparison, ModelMetrics, ModelTrainingJob } from '@/types'
+import {
+  getApiErrorMessage,
+  isRequestAborted,
+  runModelJobWithProgress,
+  startModelComparisonJob,
+  startModelTrainingJob,
+} from '@/services/api'
 import { useAppContext } from '@/components/AppShell'
-import { Card, EmptyState, ErrorState, formatPercent, LoadingState, SectionHeading } from '@/components/ui'
+import { Card, EmptyState, ErrorState, formatPercent, SectionHeading, TrainingProgressCard } from '@/components/ui'
 
 const modelOrder = ['logistic_regression', 'random_forest', 'xgboost', 'lstm', 'naive_baseline', 'garch', 'naive_persistence', 'moving_average']
 const unavailableModelNames: Record<string, string> = {
@@ -12,43 +18,96 @@ const unavailableModelNames: Record<string, string> = {
   moving_average: 'Moving Average',
 }
 
+function createInitialJob(ticker: string, mode: string, stage: string): ModelTrainingJob {
+  return {
+    job_id: 'pending',
+    ticker,
+    mode,
+    status: 'running',
+    progress: 0,
+    pending: 100,
+    stage,
+    steps: [],
+    result: null,
+    error: null,
+  }
+}
+
 export function ModelComparisonPage() {
   const { ticker } = useAppContext()
   const [result, setResult] = useState<ModelComparison>()
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [comparisonJob, setComparisonJob] = useState<ModelTrainingJob>()
   const [training, setTraining] = useState(false)
+  const [volatilityJob, setVolatilityJob] = useState<ModelTrainingJob>()
   const [expanded, setExpanded] = useState<string>()
   const [trainingMessage, setTrainingMessage] = useState('')
   const [trainingError, setTrainingError] = useState('')
+  const comparisonAbortRef = useRef<AbortController>()
+  const volatilityAbortRef = useRef<AbortController>()
 
   useEffect(() => {
+    comparisonAbortRef.current?.abort()
+    volatilityAbortRef.current?.abort()
     setResult(undefined)
     setError('')
+    setLoading(false)
+    setComparisonJob(undefined)
+    setTraining(false)
+    setVolatilityJob(undefined)
     setExpanded(undefined)
     setTrainingMessage('')
     setTrainingError('')
+    return () => {
+      comparisonAbortRef.current?.abort()
+      volatilityAbortRef.current?.abort()
+    }
   }, [ticker])
 
   async function loadComparison() {
+    comparisonAbortRef.current?.abort()
+    const controller = new AbortController()
+    comparisonAbortRef.current = controller
+
     setLoading(true)
     setError('')
     setResult(undefined)
+    setComparisonJob(createInitialJob(ticker, 'comparison', `Starting model comparison for ${ticker}…`))
     try {
-      setResult(await getModelComparison(ticker))
+      const data = await runModelJobWithProgress(
+        () => startModelComparisonJob(ticker),
+        setComparisonJob,
+        { signal: controller.signal },
+      )
+      setResult(data)
     } catch (reason) {
-      setError(getApiErrorMessage(reason))
+      if (!isRequestAborted(reason)) {
+        setError(getApiErrorMessage(reason))
+      }
     } finally {
-      setLoading(false)
+      if (comparisonAbortRef.current === controller) {
+        setLoading(false)
+        setComparisonJob(undefined)
+      }
     }
   }
 
   async function trainVolatilityModels() {
+    volatilityAbortRef.current?.abort()
+    const controller = new AbortController()
+    volatilityAbortRef.current = controller
+
     setTraining(true)
     setTrainingMessage('')
     setTrainingError('')
+    setVolatilityJob(createInitialJob(ticker, 'volatility', `Starting volatility training for ${ticker}…`))
     try {
-      const response = await trainModels(ticker, 'volatility')
+      const response = await runModelJobWithProgress(
+        () => startModelTrainingJob(ticker, 'volatility'),
+        setVolatilityJob,
+        { signal: controller.signal },
+      )
       const volatility = response.results.volatility
       if (!volatility || volatility.error || volatility.garch?.error) {
         setTrainingError(volatility?.error ?? volatility?.garch?.error ?? 'The API did not return volatility training results.')
@@ -57,55 +116,61 @@ export function ModelComparisonPage() {
         setTrainingMessage(`Volatility training ${response.status}.${forecast === undefined ? '' : ` GARCH 1-day annualized forecast: ${formatPercent(forecast * 100)}.`}`)
       }
     } catch (reason) {
-      setTrainingError(getApiErrorMessage(reason))
+      if (!isRequestAborted(reason)) {
+        setTrainingError(getApiErrorMessage(reason))
+      }
     } finally {
-      setTraining(false)
+      if (volatilityAbortRef.current === controller) {
+        setTraining(false)
+        setVolatilityJob(undefined)
+      }
     }
   }
 
   const models = result ? modelOrder : []
 
   return (
-    <div className="page-stack">
+    <div className="page-stack" aria-busy={loading || training}>
       <SectionHeading
         eyebrow="Evaluation Lab"
         title="Model comparison"
         action={
           <div className="button-row">
-            <button className="button button-primary" onClick={loadComparison} disabled={loading}>
-              <Play size={14} />{loading ? 'Evaluating…' : `Evaluate ${ticker}`}
+            <button type="button" className="button button-primary" onClick={loadComparison} disabled={loading}>
+              <Play size={14} aria-hidden="true" />{loading ? `Evaluating (${Math.round(comparisonJob?.progress ?? 0)}%)…` : `Evaluate ${ticker}`}
             </button>
-            <button className="button button-secondary" onClick={trainVolatilityModels} disabled={training}>
-              {training ? 'Training…' : 'Train volatility models'}
+            <button type="button" className="button button-secondary" onClick={trainVolatilityModels} disabled={training}>
+              {training ? `Training (${Math.round(volatilityJob?.progress ?? 0)}%)…` : 'Train volatility models'}
             </button>
           </div>
         }
       />
-      <div className="notice-banner">
+      <div className="notice-banner" role="note">
         Evaluation trains models on demand and may take a few minutes. The endpoint currently returns classification metrics; volatility-model RMSE, MAE, and QLIKE scores are not exposed by this API.
       </div>
-      {loading && <LoadingState label="Training and evaluating models on the backend…" />}
+      {loading && comparisonJob && <TrainingProgressCard title={`Evaluating ${ticker} trend models`} job={comparisonJob} />}
       {error && <ErrorState message={`Comparison failed: ${error}`} />}
-      {training && <LoadingState label="Training volatility models on the backend…" />}
+      {training && volatilityJob && <TrainingProgressCard title={`Training ${ticker} volatility models`} job={volatilityJob} />}
       {trainingError && <ErrorState message={`Volatility training failed: ${trainingError}`} />}
-      {trainingMessage && <div className="success-message" role="status">{trainingMessage}</div>}
+      {trainingMessage && <div className="success-message" role="status" aria-live="polite">{trainingMessage}</div>}
       {result && models.length > 0 && (
         <>
           <Card className="table-card">
             <div className="table-scroll" data-lenis-prevent>
               <table className="data-table">
+                <caption className="visually-hidden">Model evaluation metrics for {ticker}</caption>
                 <thead>
                   <tr>
-                    <th>MODEL</th>
-                    <th>ACCURACY</th>
-                    <th>MACRO F1</th>
-                    <th>WEIGHTED F1</th>
-                    <th>PRECISION</th>
-                    <th>RECALL</th>
-                    <th>RMSE</th>
-                    <th>MAE</th>
-                    <th>QLIKE</th>
-                    <th>DETAILS</th>
+                    <th scope="col">MODEL</th>
+                    <th scope="col">ACCURACY</th>
+                    <th scope="col">MACRO F1</th>
+                    <th scope="col">WEIGHTED F1</th>
+                    <th scope="col">PRECISION</th>
+                    <th scope="col">RECALL</th>
+                    <th scope="col">RMSE</th>
+                    <th scope="col">MAE</th>
+                    <th scope="col">QLIKE</th>
+                    <th scope="col">DETAILS</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -113,11 +178,12 @@ export function ModelComparisonPage() {
                     const model: ModelMetrics = result.comparison[key] ?? { model_name: unavailableModelNames[key] ?? key }
                     const hasClassification = model.accuracy !== undefined
                     const isOpen = expanded === key
+                    const displayName = model.model_name ?? key.replace(/_/g, ' ')
                     return (
                       <Fragment key={key}>
                         <tr>
                           <td>
-                            <strong>{model.model_name ?? key.replace(/_/g, ' ')}</strong>
+                            <strong>{displayName}</strong>
                             {model.error && <small className="table-sub">{model.error}</small>}
                           </td>
                           <td>{hasClassification ? formatPercent((model.accuracy ?? 0) * 100) : '—'}</td>
@@ -130,14 +196,21 @@ export function ModelComparisonPage() {
                           <td>—</td>
                           <td>
                             {model.confusion_matrix ? (
-                              <button className="table-action" onClick={() => setExpanded(isOpen ? undefined : key)} aria-expanded={isOpen}>
-                                {isOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />} Matrix
+                              <button
+                                type="button"
+                                className="table-action"
+                                onClick={() => setExpanded(isOpen ? undefined : key)}
+                                aria-expanded={isOpen}
+                                aria-controls={`matrix-${key}`}
+                                aria-label={`Toggle confusion matrix for ${displayName}`}
+                              >
+                                {isOpen ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />} Matrix
                               </button>
                             ) : '—'}
                           </td>
                         </tr>
                         {isOpen && model.confusion_matrix && (
-                          <tr className="matrix-detail-row">
+                          <tr id={`matrix-${key}`} className="matrix-detail-row">
                             <td colSpan={10}>
                               <ConfusionMatrix matrix={model.confusion_matrix} labels={model.confusion_labels ?? []} />
                             </td>

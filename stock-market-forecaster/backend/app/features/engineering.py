@@ -17,8 +17,8 @@ TREND_DOWN_THRESHOLD = -0.003  # -0.3 %
 
 def add_returns(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
-    df["daily_return"] = df["Close"].pct_change()
-    df["log_return"] = np.log(df["Close"] / df["Close"].shift(1))
+    df["daily_return"] = df["Close"].pct_change().replace([np.inf, -np.inf], np.nan)
+    df["log_return"] = np.log(df["Close"] / df["Close"].shift(1)).replace([np.inf, -np.inf], np.nan)
     return df
 
 
@@ -69,7 +69,7 @@ def add_bollinger(df: pd.DataFrame, window: int = 20, num_std: float = 2.0) -> p
     std = df["Close"].rolling(window).std()
     df["bb_upper"] = sma + num_std * std
     df["bb_lower"] = sma - num_std * std
-    df["bb_width"] = (df["bb_upper"] - df["bb_lower"]) / sma
+    df["bb_width"] = ((df["bb_upper"] - df["bb_lower"]) / sma.replace(0, np.nan)).replace([np.inf, -np.inf], np.nan)
     return df
 
 
@@ -89,7 +89,8 @@ def add_volatility_features(df: pd.DataFrame) -> pd.DataFrame:
 
 def add_volume_features(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
-    df["volume_change"] = df["Volume"].pct_change()
+    prev_vol = df["Volume"].shift(1).replace(0, np.nan)
+    df["volume_change"] = ((df["Volume"] - prev_vol) / prev_vol).replace([np.inf, -np.inf], np.nan)
     df["volume_ma20"] = df["Volume"].rolling(20).mean()
     return df
 

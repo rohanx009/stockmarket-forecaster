@@ -8,6 +8,7 @@ import type {
   MarketSummary,
   ModelComparison,
   ModelEvaluationResponse,
+  ModelTrainingJob,
   ModelTrainingResponse,
   Ticker,
   TrendForecast,
@@ -15,7 +16,8 @@ import type {
   VolatilityForecast,
 } from '@/types'
 
-const apiBase = import.meta.env.VITE_API_URL?.replace(/\/+$/, '')
+const rawApiUrl = import.meta.env.VITE_API_URL?.trim()
+const apiBase = rawApiUrl ? rawApiUrl.replace(/\/+$/, '').replace(/\/api$/i, '') : undefined
 const client = axios.create({ baseURL: apiBase ? `${apiBase}/api` : '/api', timeout: 60_000 })
 
 client.interceptors.response.use((response) => {
@@ -67,15 +69,85 @@ export function getCombinedForecast(ticker: string): Promise<CombinedForecast> {
 }
 
 export function trainModels(ticker: string, task: 'trend' | 'volatility' | 'all' = 'all'): Promise<ModelTrainingResponse> {
-  return client.post<ModelTrainingResponse>('/model/train', null, { params: { ticker, task } }).then(({ data }) => data)
+  return client.post<ModelTrainingResponse>('/model/train', null, { params: { ticker, task }, timeout: 180_000 }).then(({ data }) => data)
 }
 
 export function getModelEvaluation(ticker: string, task: 'trend' = 'trend'): Promise<ModelEvaluationResponse> {
-  return client.get<ModelEvaluationResponse>(`/model/evaluation/${encodeURIComponent(ticker)}`, { params: { task } }).then(({ data }) => data)
+  return client.get<ModelEvaluationResponse>(`/model/evaluation/${encodeURIComponent(ticker)}`, { params: { task }, timeout: 180_000 }).then(({ data }) => data)
 }
 
 export function getModelComparison(ticker: string): Promise<ModelComparison> {
-  return client.get<ModelComparison>(`/model/comparison/${encodeURIComponent(ticker)}`).then(({ data }) => data)
+  return client.get<ModelComparison>(`/model/comparison/${encodeURIComponent(ticker)}`, { timeout: 180_000 }).then(({ data }) => data)
+}
+
+export function startModelComparisonJob(ticker: string): Promise<ModelTrainingJob<ModelComparison>> {
+  return client.post<ModelTrainingJob<ModelComparison>>(`/model/comparison/${encodeURIComponent(ticker)}/start`).then(({ data }) => data)
+}
+
+export function startModelTrainingJob(
+  ticker: string,
+  task: 'trend' | 'volatility' | 'all' = 'all',
+): Promise<ModelTrainingJob<ModelTrainingResponse>> {
+  return client.post<ModelTrainingJob<ModelTrainingResponse>>('/model/train/start', null, { params: { ticker, task } }).then(({ data }) => data)
+}
+
+export function getModelJobStatus<T = ModelComparison | ModelTrainingResponse>(
+  jobId: string,
+  signal?: AbortSignal,
+): Promise<ModelTrainingJob<T>> {
+  return client.get<ModelTrainingJob<T>>(`/model/jobs/${encodeURIComponent(jobId)}`, { signal }).then(({ data }) => data)
+}
+
+function waitWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException('The operation was aborted.', 'AbortError'))
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      window.clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+      reject(new DOMException('The operation was aborted.', 'AbortError'))
+    }
+    const timer = window.setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+export async function runModelJobWithProgress<T>(
+  startJob: () => Promise<ModelTrainingJob<T>>,
+  onProgress: (job: ModelTrainingJob<T>) => void,
+  options?: {
+    signal?: AbortSignal
+    pollIntervalMs?: number
+    getStatus?: (jobId: string, signal?: AbortSignal) => Promise<ModelTrainingJob<T>>
+  },
+): Promise<T> {
+  let job = await startJob()
+  onProgress(job)
+
+  const interval = options?.pollIntervalMs ?? 350
+  const fetchStatus = options?.getStatus ?? getModelJobStatus
+  while (job.status === 'running') {
+    await waitWithAbort(interval, options?.signal)
+    job = await fetchStatus(job.job_id, options?.signal)
+    onProgress(job)
+  }
+
+  if (job.status === 'failed') {
+    throw new Error(job.error ?? 'Model training job failed.')
+  }
+  if (!job.result) {
+    throw new Error('Training finished without returning results.')
+  }
+  return job.result
+}
+
+export function isRequestAborted(error: unknown): boolean {
+  if (axios.isCancel(error)) return true
+  return error instanceof DOMException && error.name === 'AbortError'
 }
 
 export function getDatasetQuality(ticker: string): Promise<DatasetQuality> {

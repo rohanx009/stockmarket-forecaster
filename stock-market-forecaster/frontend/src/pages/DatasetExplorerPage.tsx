@@ -153,8 +153,12 @@ export function DatasetExplorerPage() {
   }
 
   return (
-    <div className="page-stack">
-      <SectionHeading eyebrow={`Data Quality & Ingestion · ${ticker}`} title="Dataset explorer" action={<button className="button button-secondary" onClick={downloadProcessedData}><Download size={14} />Download processed indicators</button>} />
+    <div className="page-stack" aria-busy={qualityLoading || uploading}>
+      <SectionHeading
+        eyebrow={`Data Quality & Ingestion · ${ticker}`}
+        title="Dataset explorer"
+        action={<button type="button" className="button button-secondary" onClick={downloadProcessedData}><Download size={14} aria-hidden="true" />Download processed indicators</button>}
+      />
       {downloadError && <ErrorState message={`Download failed: ${downloadError}`} />}
       {qualityLoading && <DashboardSkeleton />}
       {qualityError && <ErrorState message={`Quality report unavailable: ${qualityError}`} />}
@@ -168,7 +172,7 @@ export function DatasetExplorerPage() {
           </div>
           <div className="dataset-grid">
             <Card>
-              <div className="card-heading"><div><p className="eyebrow">Diagnostics</p><h3>Missing values in OHLCV</h3></div><RefreshCw size={15} className="muted-icon" /></div>
+              <div className="card-heading"><div><p className="eyebrow">Diagnostics</p><h3>Missing values in OHLCV</h3></div><RefreshCw size={15} className="muted-icon" aria-hidden="true" /></div>
               <div className="quality-list">{Object.entries(quality.ohlcv_missing).map(([column, count]) => <div key={column}><span>{column}</span><strong className={count ? 'text-warning' : 'text-good'}>{count}</strong></div>)}</div>
             </Card>
             <Card>
@@ -186,18 +190,33 @@ export function DatasetExplorerPage() {
             {featureError && <ErrorState message={`Could not load feature distributions: ${featureError}`} />}
             {featureStats.length > 0 && (
               <div className="feature-table" data-lenis-prevent>
-                <div className="feature-distribution-row feature-row-head"><span>FEATURE</span><span>COUNT</span><span>MISSING</span><span>MEAN</span><span>STD DEV</span><span>MIN</span><span>MAX</span></div>
-                {featureStats.map((feature) => (
-                  <div className="feature-distribution-row" key={feature.key}>
-                    <span>{feature.label}</span>
-                    <span>{formatNumber(feature.count, 0)}</span>
-                    <span>{formatNumber(feature.missing, 0)}</span>
-                    <span>{formatNumber(feature.mean, 4)}</span>
-                    <span>{formatNumber(feature.deviation, 4)}</span>
-                    <span>{formatNumber(feature.min, 4)}</span>
-                    <span>{formatNumber(feature.max, 4)}</span>
-                  </div>
-                ))}
+                <table className="data-table feature-data-table">
+                  <caption className="visually-hidden">Recent indicator statistics for {ticker}</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">FEATURE</th>
+                      <th scope="col">COUNT</th>
+                      <th scope="col">MISSING</th>
+                      <th scope="col">MEAN</th>
+                      <th scope="col">STD DEV</th>
+                      <th scope="col">MIN</th>
+                      <th scope="col">MAX</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {featureStats.map((feature) => (
+                      <tr key={feature.key}>
+                        <td>{feature.label}</td>
+                        <td>{formatNumber(feature.count, 0)}</td>
+                        <td>{formatNumber(feature.missing, 0)}</td>
+                        <td>{formatNumber(feature.mean, 4)}</td>
+                        <td>{formatNumber(feature.deviation, 4)}</td>
+                        <td>{formatNumber(feature.min, 4)}</td>
+                        <td>{formatNumber(feature.max, 4)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
           </Card>
@@ -207,12 +226,14 @@ export function DatasetExplorerPage() {
         <div className="card-heading">
           <div><p className="eyebrow">Bring Your Own Data</p><h3>Upload OHLCV CSV</h3><p className="card-description">Required: Date, Open, High, Low, Close, Volume · maximum 50 MB</p></div>
           {quality?.source === 'Uploaded CSV' ? (
-            <button className="button button-secondary" onClick={() => void useLiveData()} disabled={clearingDataset}>{clearingDataset ? 'Switching…' : 'Use Yahoo Finance data'}</button>
-          ) : <FileUp size={19} className="accent-icon" />}
+            <button type="button" className="button button-secondary" onClick={() => void useLiveData()} disabled={clearingDataset}>{clearingDataset ? 'Switching…' : 'Use Yahoo Finance data'}</button>
+          ) : <FileUp size={19} className="accent-icon" aria-hidden="true" />}
         </div>
-        <input ref={inputRef} className="visually-hidden" type="file" accept=".csv,text/csv" onChange={(event) => void handleFile(event.target.files?.[0])} />
+        <input ref={inputRef} className="visually-hidden" type="file" accept=".csv,text/csv" aria-label="Upload OHLCV CSV file" onChange={(event) => void handleFile(event.target.files?.[0])} />
         <button
+          type="button"
           className={`upload-dropzone ${isDragging ? 'upload-dropzone-active' : ''}`}
+          aria-busy={uploading}
           onClick={() => inputRef.current?.click()}
           disabled={uploading}
           onDragEnter={(event) => { event.preventDefault(); setIsDragging(true) }}
@@ -220,13 +241,13 @@ export function DatasetExplorerPage() {
           onDragLeave={() => setIsDragging(false)}
           onDrop={(event) => { event.preventDefault(); setIsDragging(false); void handleFile(event.dataTransfer.files[0]) }}
         >
-          {uploading ? <><span className="spinner" /> Validating and uploading…</> : <><FileUp size={18} /> Choose a CSV file or drop it here</>}
+          {uploading ? <><span className="spinner" aria-hidden="true" /> Validating and uploading…</> : <><FileUp size={18} aria-hidden="true" /> Choose a CSV file or drop it here</>}
         </button>
         {uploadError && <ErrorState message={uploadError} />}
         {datasetActionError && <ErrorState message={`Could not switch data source: ${datasetActionError}`} />}
         {upload?.ticker === ticker && (
-          <div className="upload-result">
-            <Check size={17} />
+          <div className="upload-result" role="status" aria-live="polite">
+            <Check size={17} aria-hidden="true" />
             <div>
               <strong>CSV uploaded and active for {upload.ticker}</strong>
               <span>{formatNumber(upload.rows, 0)} rows · {upload.start_date} — {upload.end_date}</span>

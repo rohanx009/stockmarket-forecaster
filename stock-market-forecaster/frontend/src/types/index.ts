@@ -196,3 +196,25 @@ export interface ModelEvaluationResponse {
   task: string
   evaluation: { models: Record<string, ModelMetrics> }
 }
+
+export type TrainingJobStepStatus = 'pending' | 'training' | 'done' | 'skipped' | 'failed'
+
+export interface TrainingJobStep {
+  id: string
+  label: string
+  status: TrainingJobStepStatus
+  detail?: string | null
+}
+
+export interface ModelTrainingJob<T = ModelComparison | ModelTrainingResponse> {
+  job_id: string
+  ticker: string
+  mode: string
+  status: 'running' | 'completed' | 'failed'
+  progress: number
+  pending: number
+  stage: string
+  steps: TrainingJobStep[]
+  result: T | null
+  error: string | null
+}

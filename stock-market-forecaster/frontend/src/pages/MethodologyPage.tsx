@@ -12,7 +12,7 @@ const sections = [
 export function MethodologyPage() {
   return (
     <div className="page-stack methodology-page">
-      <SectionHeading eyebrow="Research Notes" title="Methodology" action={<span className="small-chip"><BookOpenCheck size={14} /> Model documentation</span>} />
+      <SectionHeading eyebrow="Research Notes" title="Methodology" action={<span className="small-chip"><BookOpenCheck size={14} aria-hidden="true" /> Model documentation</span>} />
       <div className="method-intro"><p>This page summarizes the analysis methods implemented in the project. Outputs are estimates derived from historical data; they are not investment recommendations.</p></div>
       <div className="methodology-grid">
         {sections.map((section, index) => (
@@ -29,7 +29,7 @@ export function MethodologyPage() {
         ))}
       </div>
       <Card className="limitations-card">
-        <CircleAlert size={20} />
+        <CircleAlert size={20} aria-hidden="true" />
         <div>
           <p className="eyebrow">Limitations &amp; Market Risk</p>
           <h3>Historical fit is not a forecast guarantee.</h3>

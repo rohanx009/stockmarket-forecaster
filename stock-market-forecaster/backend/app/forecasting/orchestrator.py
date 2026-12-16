@@ -7,7 +7,7 @@ import datetime
 import logging
 import os
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 import joblib
 import numpy as np
@@ -44,12 +44,53 @@ MODELS_DIR.mkdir(exist_ok=True)
 SCALER_PATH = lambda ticker: MODELS_DIR / f"{ticker}_trend_scaler.pkl"
 VOL_SCALER_PATH = lambda ticker: MODELS_DIR / f"{ticker}_vol_scaler.pkl"
 
+TREND_TRAINING_STEPS = [
+    ("prepare", "Feature engineering & split"),
+    ("logistic_regression", "Logistic Regression"),
+    ("random_forest", "Random Forest"),
+    ("xgboost", "XGBoost"),
+    ("lstm", "LSTM neural network"),
+    ("naive_baseline", "Naive Majority & metrics"),
+]
 
-def train_all_trend_models(ticker: str, raw_df=None) -> dict:
+VOLATILITY_TRAINING_STEPS = [
+    ("prepare", "Volatility features & split"),
+    ("garch", "GARCH(1,1)"),
+    ("lstm_volatility", "LSTM volatility"),
+    ("baselines", "Persistence & Moving Average"),
+]
+
+
+def _emit_progress(
+    progress_callback: Optional[Callable[[dict], None]],
+    step_id: str,
+    status: str,
+    progress: float,
+    stage: str,
+    detail: Optional[str] = None,
+) -> None:
+    if progress_callback is None:
+        return
+    pct = max(0, min(100, int(round(progress))))
+    progress_callback({
+        "step_id": step_id,
+        "status": status,
+        "progress": pct,
+        "stage": stage,
+        "detail": detail,
+    })
+
+
+def train_all_trend_models(
+    ticker: str,
+    raw_df=None,
+    progress_callback: Optional[Callable[[dict], None]] = None,
+) -> dict:
     """Train all trend classification models for a ticker."""
     if raw_df is None:
         raw_df = fetch_ohlcv(ticker)
 
+    _emit_progress(progress_callback, "prepare", "training", 5, "Engineering features & chronological split…")
     data = prepare_trend_data(raw_df)
     X_tr, y_tr = data["X_train"], data["y_train"]
     X_va, y_va = data["X_val"], data["y_val"]
@@ -58,10 +99,12 @@ def train_all_trend_models(ticker: str, raw_df=None) -> dict:
 
     # Persist scaler
     joblib.dump(scaler, str(SCALER_PATH(ticker)))
+    _emit_progress(progress_callback, "prepare", "done", 14, "Feature matrix ready")
 
     results = {}
 
     # Logistic Regression
+    _emit_progress(progress_callback, "logistic_regression", "training", 16, "Training Logistic Regression…")
     lr = train_logistic_regression(X_tr, y_tr, X_va, y_va)
     save_sklearn_model(lr, ticker, "logistic_regression")
     preds_lr = lr.predict(X_te)
@@ -69,8 +112,10 @@ def train_all_trend_models(ticker: str, raw_df=None) -> dict:
         "model_name": "Logistic Regression",
         **classification_metrics(y_te, preds_lr),
     }
+    _emit_progress(progress_callback, "logistic_regression", "done", 24, "Logistic Regression trained")
 
     # Random Forest
+    _emit_progress(progress_callback, "random_forest", "training", 26, "Training Random Forest (200 trees)…")
     rf = train_random_forest(X_tr, y_tr, X_va, y_va)
     save_sklearn_model(rf, ticker, "random_forest")
     preds_rf = rf.predict(X_te)
@@ -78,8 +123,10 @@ def train_all_trend_models(ticker: str, raw_df=None) -> dict:
         "model_name": "Random Forest",
         **classification_metrics(y_te, preds_rf),
     }
+    _emit_progress(progress_callback, "random_forest", "done", 38, "Random Forest trained")
 
     # XGBoost
+    _emit_progress(progress_callback, "xgboost", "training", 40, "Training XGBoost gradient booster…")
     xgb = train_xgboost(X_tr, y_tr, X_va, y_va)
     save_sklearn_model(xgb, ticker, "xgboost")
     preds_xgb = xgb.predict(X_te)
@@ -87,9 +134,30 @@ def train_all_trend_models(ticker: str, raw_df=None) -> dict:
         "model_name": "XGBoost",
         **classification_metrics(y_te, preds_xgb),
     }
+    _emit_progress(progress_callback, "xgboost", "done", 52, "XGBoost trained")
 
     # LSTM
-    lstm_model, seq_len = train_lstm(X_tr, y_tr, X_va, y_va, epochs=20)
+    _emit_progress(progress_callback, "lstm", "training", 53, "Training LSTM neural network (epoch 0/20)…", detail="Epoch 0/20")
+
+    def on_lstm_epoch(epoch: int, total: int):
+        pct = 53 + (epoch / max(total, 1)) * 40
+        _emit_progress(
+            progress_callback,
+            "lstm",
+            "training",
+            pct,
+            f"Training LSTM neural network (epoch {epoch}/{total})…",
+            detail=f"Epoch {epoch}/{total}",
+        )
+
+    lstm_model, seq_len = train_lstm(
+        X_tr,
+        y_tr,
+        X_va,
+        y_va,
+        epochs=20,
+        on_epoch_progress=on_lstm_epoch,
+    )
     if lstm_model is not None:
         save_lstm_model(lstm_model, ticker, "lstm_trend")
         # Build test predictions
@@ -106,10 +174,13 @@ def train_all_trend_models(ticker: str, raw_df=None) -> dict:
             "model_name": "LSTM",
             **classification_metrics(ys_lstm, preds_lstm),
         }
+        _emit_progress(progress_callback, "lstm", "done", 94, "LSTM neural network evaluated")
     else:
         results["lstm"] = {"model_name": "LSTM", "error": "TensorFlow unavailable"}
+        _emit_progress(progress_callback, "lstm", "skipped", 94, "LSTM skipped (TensorFlow unavailable)", detail="Unavailable")
 
     # Baseline: Naive (always predict majority class)
+    _emit_progress(progress_callback, "naive_baseline", "training", 96, "Computing Naive Majority baseline…")
     from scipy.stats import mode as scipy_mode
     majority_class = int(scipy_mode(y_tr).mode)
     preds_naive = np.full(len(y_te), majority_class)
@@ -117,6 +188,7 @@ def train_all_trend_models(ticker: str, raw_df=None) -> dict:
         "model_name": "Naive Majority",
         **classification_metrics(y_te, preds_naive),
     }
+    _emit_progress(progress_callback, "naive_baseline", "done", 100, "Trend evaluation complete")
 
     return {
         "ticker": ticker,
@@ -129,30 +201,57 @@ def train_all_trend_models(ticker: str, raw_df=None) -> dict:
     }
 
 
-def train_all_volatility_models(ticker: str, raw_df=None) -> dict:
+def train_all_volatility_models(
+    ticker: str,
+    raw_df=None,
+    progress_callback: Optional[Callable[[dict], None]] = None,
+) -> dict:
     """Train/fit all volatility models for a ticker."""
     if raw_df is None:
         raw_df = fetch_ohlcv(ticker)
 
+    _emit_progress(progress_callback, "prepare", "training", 6, "Preparing volatility features & returns…")
     data = prepare_volatility_data(raw_df)
     log_returns_train = data["log_returns_train"]
 
     joblib.dump(data["scaler"], str(VOL_SCALER_PATH(ticker)))
+    _emit_progress(progress_callback, "prepare", "done", 16, "Volatility features ready")
 
+    _emit_progress(progress_callback, "garch", "training", 18, "Fitting GARCH(1,1) conditional variance…")
     garch_result = fit_garch(log_returns_train)
+    _emit_progress(progress_callback, "garch", "done", 34, "GARCH(1,1) fitted")
 
     # LSTM volatility
+    _emit_progress(progress_callback, "lstm_volatility", "training", 35, "Training LSTM volatility (epoch 0/20)…", detail="Epoch 0/20")
+
+    def on_vol_epoch(epoch: int, total: int):
+        pct = 35 + (epoch / max(total, 1)) * 55
+        _emit_progress(
+            progress_callback,
+            "lstm_volatility",
+            "training",
+            pct,
+            f"Training LSTM volatility (epoch {epoch}/{total})…",
+            detail=f"Epoch {epoch}/{total}",
+        )
+
     lstm_vol, seq_len_v = train_lstm_volatility(
         data["X_train"], data["y1d_train"],
         data["X_val"],   data["y1d_val"],
         epochs=20,
+        on_epoch_progress=on_vol_epoch,
     )
     if lstm_vol is not None:
         save_lstm_model(lstm_vol, ticker, "lstm_volatility")
+        _emit_progress(progress_callback, "lstm_volatility", "done", 90, "LSTM volatility trained")
+    else:
+        _emit_progress(progress_callback, "lstm_volatility", "skipped", 90, "LSTM volatility skipped", detail="Unavailable")
 
     # Baselines
+    _emit_progress(progress_callback, "baselines", "training", 93, "Computing Naive Persistence & Moving Average…")
     naive = naive_persistence_vol(log_returns_train)
     mav = moving_average_vol(log_returns_train)
+    _emit_progress(progress_callback, "baselines", "done", 100, "Volatility training complete")
 
     return {
         "ticker": ticker,
@@ -172,16 +271,18 @@ def forecast_trend(ticker: str, raw_df=None) -> dict:
     if raw_df is None:
         raw_df = fetch_ohlcv(ticker)
 
-    from app.preprocessing.pipeline import prepare_trend_data
-    data = prepare_trend_data(raw_df)
-    scaler = data["scaler"]
-    full_df = data["full_df"]
-
-    from app.features.engineering import FEATURE_COLUMNS
+    from app.features.engineering import FEATURE_COLUMNS, build_features
+    full_df = build_features(raw_df).replace([np.inf, -np.inf], np.nan)
     latest_features = full_df[FEATURE_COLUMNS].dropna().values
 
     if len(latest_features) == 0:
         raise ValueError("Not enough feature data to generate forecast.")
+
+    scaler_path = SCALER_PATH(ticker)
+    if scaler_path.exists():
+        scaler = joblib.load(str(scaler_path))
+    else:
+        scaler = prepare_trend_data(raw_df)["scaler"]
 
     X_scaled = scaler.transform(latest_features)
 
@@ -227,7 +328,7 @@ def forecast_volatility(ticker: str, raw_df=None) -> dict:
         raw_df = fetch_ohlcv(ticker)
 
     from app.features.engineering import build_features
-    df = build_features(raw_df)
+    df = build_features(raw_df).replace([np.inf, -np.inf], np.nan)
     log_returns = df["log_return"].dropna().values
 
     garch = fit_garch(log_returns)

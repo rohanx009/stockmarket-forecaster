@@ -40,9 +40,12 @@ def prepare_trend_data(
     """
     df = build_features(raw_df)
 
-    # Drop rows where any feature or label is NaN
+    # Drop rows where any feature or label is NaN or non-finite
     cols_needed = FEATURE_COLUMNS + ["trend_label"]
-    df = df.dropna(subset=cols_needed)
+    df = df.replace([np.inf, -np.inf], np.nan).dropna(subset=cols_needed)
+
+    if df.empty:
+        raise ValueError("Not enough valid rows after feature engineering to prepare trend data.")
 
     X = df[FEATURE_COLUMNS].values
     y = df["trend_label"].astype(int).values
@@ -85,7 +88,9 @@ def prepare_volatility_data(raw_df: pd.DataFrame) -> dict:
     vol_features = FEATURE_COLUMNS + ["vol_5_ann", "vol_20_ann"]
     targets = ["target_vol_1d", "target_vol_5d"]
 
-    df = df.dropna(subset=vol_features + targets)
+    df = df.replace([np.inf, -np.inf], np.nan).dropna(subset=vol_features + targets)
+    if df.empty:
+        raise ValueError("Not enough valid rows after feature engineering to prepare volatility data.")
     X = df[vol_features].values
     y1d = df["target_vol_1d"].values
     y5d = df["target_vol_5d"].values
