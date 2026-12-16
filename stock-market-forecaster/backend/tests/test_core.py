@@ -351,3 +351,83 @@ async def test_model_comparison_job_reports_trained_and_pending_percentages(monk
     with pytest.raises(HTTPException) as exc_info:
         await model_api.get_training_job_status("missing-job-id")
     assert exc_info.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_live_market_news_parses_sorts_deduplicates_and_handles_outage(monkeypatch):
+    from fastapi import HTTPException
+    from app.api import news
+
+    rss_cnbc = """<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0"><channel>
+      <item>
+        <title>Central bank signals steady rates ahead</title>
+        <description>&lt;p&gt;Bond yields eased after policy guidance.&lt;/p&gt;</description>
+        <link>https://example.com/cnbc-rates</link>
+        <pubDate>Wed, 16 Dec 2026 18:00:00 GMT</pubDate>
+      </item>
+    </channel></rss>"""
+
+    rss_et = """<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0"><channel>
+      <item>
+        <title>NIFTY rallies on banking strength - Economic Times</title>
+        <source url="https://economictimes.indiatimes.com">Economic Times</source>
+        <description>&lt;a href="https://example.com"&gt;NIFTY rallies on banking strength&lt;/a&gt;</description>
+        <link>https://example.com/et-nifty</link>
+        <pubDate>Wed, 16 Dec 2026 19:30:00 GMT</pubDate>
+      </item>
+      <item>
+        <title>Central bank signals steady rates ahead</title>
+        <description>Duplicate headline across feeds.</description>
+        <link>https://example.com/dup-rates</link>
+        <pubDate>Wed, 16 Dec 2026 17:00:00 GMT</pubDate>
+      </item>
+    </channel></rss>"""
+
+    class FakeResponse:
+        def __init__(self, text: str):
+            self.text = text
+
+        def raise_for_status(self):
+            return None
+
+    class FakeAsyncClient:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+        async def get(self, url: str):
+            if "cnbc.com" in url:
+                return FakeResponse(rss_cnbc)
+            return FakeResponse(rss_et)
+
+    news._NEWS_CACHE.clear()
+    monkeypatch.setattr(news.httpx, "AsyncClient", FakeAsyncClient)
+
+    result = await news.get_market_news(category="all", limit=10, refresh=True)
+    assert result["count"] == 2
+    assert result["articles"][0]["title"] == "NIFTY rallies on banking strength"
+    assert result["articles"][0]["source"] == "Economic Times"
+    assert result["articles"][0]["summary"] == ""
+    assert result["articles"][1]["title"] == "Central bank signals steady rates ahead"
+    assert result["articles"][1]["summary"] == "Bond yields eased after policy guidance."
+
+    with pytest.raises(HTTPException) as bad_cat:
+        await news.get_market_news(category="invalid", limit=10, refresh=True)
+    assert bad_cat.value.status_code == 400
+
+    class FailingAsyncClient(FakeAsyncClient):
+        async def get(self, url: str):
+            raise RuntimeError("upstream unavailable")
+
+    news._NEWS_CACHE.clear()
+    monkeypatch.setattr(news.httpx, "AsyncClient", FailingAsyncClient)
+    with pytest.raises(HTTPException) as outage:
+        await news.get_market_news(category="all", limit=10, refresh=True)
+    assert outage.value.status_code == 503

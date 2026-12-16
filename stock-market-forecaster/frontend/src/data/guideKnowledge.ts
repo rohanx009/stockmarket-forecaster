@@ -31,8 +31,8 @@ export const TOUR_STOPS: TourStop[] = [
       'Start here to explore the interactive 3D volatility surface, inspect the ML architecture pipeline, and jump directly into any research view.',
     highlights: [
       'Switch the 3D surface between Calm, Trending, and Volatile regimes or pause animation.',
+      'Browse the Live Market Wire section below to read live investing, global, and India news briefs.',
       'Use Replay intro anytime to re-watch the calibration sequence.',
-      'Click Launch Workbench or any capability card to open live analytics.',
     ],
     quickQuestion: 'How does the 3D scene work?',
   },
@@ -247,6 +247,20 @@ const TOPICS: TopicEntry[] = [
         'GARCH(1,1) estimates conditional variance scaled annually via √252; LSTM uses 20-step sequences with 64→32 recurrent layers and 0.2 dropout.',
       ],
       actions: [{ label: 'Read Methodology', to: '/methodology' }],
+    }),
+  },
+  {
+    id: 'news-wire',
+    keywords: ['news', 'blog', 'articles', 'headlines', 'investing', 'feed', 'stories', 'media', 'press'],
+    phrases: ['market news', 'live news', 'news blog', 'investing news', 'news feed'],
+    route: '/',
+    build: () => ({
+      text: 'The Live Market Wire section on the Overview page streams real-time stock market and investing headlines directly from financial RSS feeds.',
+      bullets: [
+        'Filter articles between All, Global Markets, India Markets, and Investing.',
+        'Click any card to read the original article, or use Refresh to pull the latest headlines.',
+      ],
+      actions: [{ label: 'Open Overview news feed', to: '/' }],
     }),
   },
   {

@@ -11,6 +11,7 @@ const mockGetMarketSummary = vi.fn()
 const mockGetMarketData = vi.fn()
 const mockGetTrendForecast = vi.fn()
 const mockGetVolatilityForecast = vi.fn()
+const mockGetMarketNews = vi.fn()
 const mockStartModelComparisonJob = vi.fn()
 const mockStartModelTrainingJob = vi.fn()
 const mockRunModelJobWithProgress = vi.fn()
@@ -26,6 +27,11 @@ vi.mock('@/services/api', async () => {
     getMarketData: (...args: unknown[]) => mockGetMarketData(...args),
     getTrendForecast: (...args: unknown[]) => mockGetTrendForecast(...args),
     getVolatilityForecast: (...args: unknown[]) => mockGetVolatilityForecast(...args),
+    getMarketNews: (...args: unknown[]) => (
+      mockGetMarketNews.getMockImplementation()
+        ? mockGetMarketNews(...args)
+        : Promise.resolve({ category: 'all', count: 0, sources: [], retrieved_at: '', articles: [] })
+    ),
     startModelComparisonJob: (...args: unknown[]) => mockStartModelComparisonJob(...args),
     startModelTrainingJob: (...args: unknown[]) => mockStartModelTrainingJob(...args),
     runModelJobWithProgress: (...args: unknown[]) => mockRunModelJobWithProgress(...args),
@@ -409,5 +415,49 @@ describe('application navigation and accessibility', () => {
 
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(screen.queryByRole('dialog', { name: 'SignalGuide assistant and tour guide' })).not.toBeInTheDocument()
+  })
+
+  it('renders and filters live market news articles on the overview page', async () => {
+    mockGetMarketNews.mockImplementation((category: string) =>
+      Promise.resolve({
+        category,
+        count: 1,
+        sources: [category === 'india' ? 'Economic Times' : 'CNBC Investing'],
+        retrieved_at: '2026-12-16T19:00:00Z',
+        articles: [
+          {
+            id: `${category}-1`,
+            title: category === 'india' ? 'NIFTY bank shares advance cleanly' : 'Long-term equity inflows rise sharply',
+            summary: 'Institutional positioning adjusted ahead of macro policy commentary.',
+            url: 'https://example.com/story-1',
+            source: category === 'india' ? 'Economic Times' : 'CNBC Investing',
+            category: category === 'india' ? 'india' : 'investing',
+            category_label: category === 'india' ? 'India Markets' : 'Investing',
+            published_at: new Date().toISOString(),
+          },
+        ],
+      }),
+    )
+
+    try {
+      render(
+        <MemoryRouter initialEntries={['/']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+          <Routes>
+            <Route element={<AppShell />}>
+              <Route index element={<LandingPage />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>,
+      )
+
+      expect(await screen.findByText('Long-term equity inflows rise sharply')).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Long-term equity inflows rise sharply' })).toHaveAttribute('href', 'https://example.com/story-1')
+
+      fireEvent.click(screen.getByRole('button', { name: 'India' }))
+      expect(await screen.findByText('NIFTY bank shares advance cleanly')).toBeInTheDocument()
+      expect(screen.getByText(/Live sources: Economic Times/i)).toBeInTheDocument()
+    } finally {
+      mockGetMarketNews.mockReset()
+    }
   })
 })

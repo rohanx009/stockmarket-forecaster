@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
 from app.database.session import init_db
-from app.api import health, market, forecast, model, dataset
+from app.api import health, market, forecast, model, dataset, news
 
 logging.basicConfig(
     level=getattr(logging, settings.LOG_LEVEL, "INFO"),
@@ -50,6 +50,7 @@ app.include_router(market.router, prefix="/api/market", tags=["Market Data"])
 app.include_router(dataset.router, prefix="/api/dataset", tags=["Dataset"])
 app.include_router(model.router, prefix="/api/model", tags=["Models"])
 app.include_router(forecast.router, prefix="/api/forecast", tags=["Forecast"])
+app.include_router(news.router, prefix="/api/news", tags=["News"])
 
 
 @app.get("/", include_in_schema=False)

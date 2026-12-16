@@ -218,3 +218,25 @@ export interface ModelTrainingJob<T = ModelComparison | ModelTrainingResponse> {
   result: T | null
   error: string | null
 }
+
+export type NewsCategory = 'all' | 'global' | 'india' | 'investing'
+
+export interface NewsArticle {
+  id: string
+  title: string
+  summary: string
+  url: string
+  source: string
+  category: Exclude<NewsCategory, 'all'>
+  category_label: string
+  published_at: string
+  image_url?: string | null
+}
+
+export interface MarketNewsResponse {
+  category: NewsCategory
+  count: number
+  sources: string[]
+  retrieved_at: string
+  articles: NewsArticle[]
+}

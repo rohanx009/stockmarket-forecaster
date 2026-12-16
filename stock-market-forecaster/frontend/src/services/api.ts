@@ -5,11 +5,13 @@ import type {
   DatasetQuality,
   IndicatorResponse,
   MarketDataResponse,
+  MarketNewsResponse,
   MarketSummary,
   ModelComparison,
   ModelEvaluationResponse,
   ModelTrainingJob,
   ModelTrainingResponse,
+  NewsCategory,
   Ticker,
   TrendForecast,
   UploadResult,
@@ -162,6 +164,18 @@ export function uploadCsv(file: File, ticker: string): Promise<UploadResult> {
 
 export function clearUploadedDataset(ticker: string): Promise<{ ticker: string; deleted: boolean; source: string }> {
   return client.delete<{ ticker: string; deleted: boolean; source: string }>(`/dataset/upload/${encodeURIComponent(ticker)}`).then(({ data }) => data)
+}
+
+export function getMarketNews(
+  category: NewsCategory = 'all',
+  limit = 8,
+  refresh = false,
+  signal?: AbortSignal,
+): Promise<MarketNewsResponse> {
+  return client.get<MarketNewsResponse>('/news/feed', {
+    params: { category, limit, refresh },
+    signal,
+  }).then(({ data }) => data)
 }
 
 export function getApiErrorMessage(error: unknown): string {

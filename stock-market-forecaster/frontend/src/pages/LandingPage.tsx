@@ -1,9 +1,12 @@
 import { type PointerEvent, useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowDownRight, ArrowRight, ArrowUpRight, BarChart3, Database, Layers, Pause, Play, RotateCcw, ShieldCheck, Sparkles, UploadCloud } from 'lucide-react'
+import { ArrowDownRight, ArrowRight, ArrowUpRight, BarChart3, Clock, Database, Layers, Newspaper, Pause, Play, RefreshCw, RotateCcw, ShieldCheck, Sparkles, UploadCloud } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
+import type { NewsArticle, NewsCategory } from '@/types'
+import { getApiErrorMessage, getMarketNews, isRequestAborted } from '@/services/api'
 import { useAppContext } from '@/components/AppShell'
+import { ErrorState } from '@/components/ui'
 import { IntroSequence } from '@/components/IntroSequence'
 import { MarketScene, type SurfaceRegime } from '@/three/MarketScene'
 
@@ -56,6 +59,26 @@ const regimes: { id: SurfaceRegime; label: string }[] = [
   { id: 'volatile', label: 'Volatile' },
 ]
 
+const newsCategories: { id: NewsCategory; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'global', label: 'Global' },
+  { id: 'india', label: 'India' },
+  { id: 'investing', label: 'Investing' },
+]
+
+function formatRelativeTime(isoDate: string): string {
+  const ts = Date.parse(isoDate)
+  if (!Number.isFinite(ts)) return 'Recent'
+  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60_000))
+  if (diffMin < 1) return 'Just now'
+  if (diffMin < 60) return `${diffMin}m ago`
+  const diffHr = Math.floor(diffMin / 60)
+  if (diffHr < 24) return `${diffHr}h ago`
+  const diffDays = Math.floor(diffHr / 24)
+  if (diffDays < 7) return `${diffDays}d ago`
+  return new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+}
+
 export function LandingPage() {
   const { theme } = useAppContext()
   const pageRef = useRef<HTMLDivElement>(null)
@@ -65,6 +88,42 @@ export function LandingPage() {
   const [scenePaused, setScenePaused] = useState(false)
   const [regime, setRegime] = useState<SurfaceRegime>('trending')
   const [showIntro, setShowIntro] = useState(() => !hasPlayedIntroThisLoad)
+  const [newsCategory, setNewsCategory] = useState<NewsCategory>('all')
+  const [newsArticles, setNewsArticles] = useState<NewsArticle[]>([])
+  const [newsSources, setNewsSources] = useState<string[]>([])
+  const [newsLoading, setNewsLoading] = useState(true)
+  const [newsError, setNewsError] = useState('')
+  const [newsExpanded, setNewsExpanded] = useState(false)
+  const newsAbortRef = useRef<AbortController>()
+
+  const loadNews = useCallback(async (category: NewsCategory, forceRefresh = false) => {
+    newsAbortRef.current?.abort()
+    const controller = new AbortController()
+    newsAbortRef.current = controller
+
+    setNewsLoading(true)
+    setNewsError('')
+    try {
+      const response = await getMarketNews(category, 8, forceRefresh, controller.signal)
+      setNewsArticles(Array.isArray(response?.articles) ? response.articles : [])
+      setNewsSources(Array.isArray(response?.sources) ? response.sources : [])
+    } catch (reason) {
+      if (!isRequestAborted(reason)) {
+        setNewsError(getApiErrorMessage(reason))
+      }
+    } finally {
+      if (newsAbortRef.current === controller) {
+        setNewsLoading(false)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadNews(newsCategory, false)
+    return () => {
+      newsAbortRef.current?.abort()
+    }
+  }, [loadNews, newsCategory])
 
   const handleIntroComplete = useCallback(() => {
     hasPlayedIntroThisLoad = true
@@ -445,6 +504,112 @@ export function LandingPage() {
               <Link to="/dataset" className="capability-link">Explore datasets <ArrowRight size={13} aria-hidden="true" /></Link>
             </article>
           </div>
+        </section>
+
+        <section className="news-section" aria-labelledby="news-title">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow"><span className="live-dot" aria-hidden="true" /> Live Market Wire</p>
+              <h2 id="news-title">Stock market news &amp; investing briefs.</h2>
+            </div>
+            <div className="news-toolbar">
+              <div className="segmented-control" role="group" aria-label="Filter market news category">
+                {newsCategories.map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    className={newsCategory === cat.id ? 'segment-active' : ''}
+                    aria-pressed={newsCategory === cat.id}
+                    onClick={() => {
+                      setNewsCategory(cat.id)
+                      setNewsExpanded(false)
+                    }}
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => void loadNews(newsCategory, true)}
+                disabled={newsLoading}
+                aria-label="Refresh market news feed"
+                title="Refresh live news"
+              >
+                <RefreshCw size={15} className={newsLoading ? 'spin-icon' : ''} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          {newsLoading && newsArticles.length === 0 && (
+            <div className="news-skeleton-grid" aria-busy="true" aria-label="Loading live market news">
+              <div className="skeleton-card" />
+              <div className="skeleton-card" />
+              <div className="skeleton-card" />
+            </div>
+          )}
+
+          {newsError && (
+            <div className="news-error-box">
+              <ErrorState message={`Live news feed unavailable: ${newsError}`} />
+              <button type="button" className="button button-secondary" onClick={() => void loadNews(newsCategory, true)}>
+                Retry feed
+              </button>
+            </div>
+          )}
+
+          {!newsError && !newsLoading && newsArticles.length === 0 && (
+            <div className="empty-state">No market news headlines returned for this filter right now.</div>
+          )}
+
+          {newsArticles.length > 0 && (
+            <>
+              <div className="news-grid">
+                {(newsExpanded ? newsArticles : newsArticles.slice(0, 5)).map((article, index) => (
+                  <article
+                    key={article.id}
+                    className={`panel news-card spotlight-card${index === 0 ? ' news-card-featured' : ''}`}
+                    onPointerMove={handleCardPointerMove}
+                  >
+                    <div className="news-card-meta">
+                      <span className={`small-chip news-cat-${article.category}`}>{article.category_label}</span>
+                      <span className="news-source">{article.source}</span>
+                      <span className="news-time">
+                        <Clock size={12} aria-hidden="true" />
+                        {formatRelativeTime(article.published_at)}
+                      </span>
+                    </div>
+                    <h3>
+                      <a href={article.url} target="_blank" rel="noopener noreferrer" className="news-headline-link">
+                        {article.title}
+                      </a>
+                    </h3>
+                    {article.summary && <p className="news-summary">{article.summary}</p>}
+                    <div className="news-card-footer">
+                      <a href={article.url} target="_blank" rel="noopener noreferrer" className="capability-link">
+                        Read full story <ArrowUpRight size={13} aria-hidden="true" />
+                      </a>
+                    </div>
+                  </article>
+                ))}
+              </div>
+              <div className="news-meta-footer">
+                <span>
+                  <Newspaper size={13} aria-hidden="true" /> Live sources: {newsSources.join(' · ') || 'Financial wires'}
+                </span>
+                {newsArticles.length > 5 && (
+                  <button
+                    type="button"
+                    className="button button-secondary"
+                    onClick={() => setNewsExpanded((prev) => !prev)}
+                  >
+                    {newsExpanded ? 'Show fewer stories' : `Show all ${newsArticles.length} stories`}
+                  </button>
+                )}
+              </div>
+            </>
+          )}
         </section>
 
         <section className="method-strip" aria-labelledby="scope-title">
