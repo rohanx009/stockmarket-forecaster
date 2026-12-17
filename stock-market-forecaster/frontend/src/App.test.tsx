@@ -188,6 +188,8 @@ describe('application navigation and accessibility', () => {
     const callsBefore = mockGetMarketSummary.mock.calls.length
     fireEvent.click(screen.getByRole('button', { name: 'Refresh dashboard data' }))
     await waitFor(() => expect(mockGetMarketSummary.mock.calls.length).toBeGreaterThan(callsBefore))
+    expect(mockGetMarketSummary).toHaveBeenLastCalledWith('^NSEI', true)
+    expect(mockGetMarketData).toHaveBeenLastCalledWith('^NSEI', expect.any(String), true)
   })
 
   it('exposes accessible progressbars on forecast probabilities', async () => {

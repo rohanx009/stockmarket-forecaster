@@ -42,19 +42,24 @@ export function getTickers(): Promise<Ticker[]> {
   })
 }
 
-export function getMarketData(ticker: string, start?: string): Promise<MarketDataResponse> {
+export function getMarketData(ticker: string, start?: string, forceRefresh = false): Promise<MarketDataResponse> {
+  const params: Record<string, string | boolean> = {}
+  if (start) params.start = start
+  if (forceRefresh) params.force_refresh = true
   return client.get<MarketDataResponse>(`/market/data/${encodeURIComponent(ticker)}`, {
-    params: start ? { start } : undefined,
+    params: Object.keys(params).length ? params : undefined,
   }).then(({ data }) => data)
 }
 
-export function getMarketSummary(ticker: string): Promise<MarketSummary> {
-  return client.get<MarketSummary>(`/market/summary/${encodeURIComponent(ticker)}`).then(({ data }) => data)
+export function getMarketSummary(ticker: string, forceRefresh = false): Promise<MarketSummary> {
+  return client.get<MarketSummary>(`/market/summary/${encodeURIComponent(ticker)}`, {
+    params: forceRefresh ? { force_refresh: true } : undefined,
+  }).then(({ data }) => data)
 }
 
-export function getIndicators(ticker: string, limit = 252): Promise<IndicatorResponse> {
+export function getIndicators(ticker: string, limit = 252, forceRefresh = false): Promise<IndicatorResponse> {
   return client.get<IndicatorResponse>(`/market/indicators/${encodeURIComponent(ticker)}`, {
-    params: { limit },
+    params: forceRefresh ? { limit, force_refresh: true } : { limit },
   }).then(({ data }) => data)
 }
 

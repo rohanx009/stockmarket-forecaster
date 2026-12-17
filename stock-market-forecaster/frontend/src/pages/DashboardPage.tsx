@@ -31,7 +31,22 @@ export function DashboardPage() {
   const [refreshCount, setRefreshCount] = useState(0)
 
   useEffect(() => {
+    setRefreshCount(0)
+  }, [ticker])
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        setRefreshCount((count) => count + 1)
+      }
+    }, 60_000)
+    return () => window.clearInterval(timer)
+  }, [ticker])
+
+  useEffect(() => {
     let active = true
+    const forceRefresh = refreshCount > 0
     setLoading(true)
     setErrors({})
     if (refreshCount === 0) {
@@ -41,8 +56,8 @@ export function DashboardPage() {
       setVolatility(undefined)
     }
     const requests = [
-      getMarketSummary(ticker).then((response) => { if (active) setSummary(response) }).catch((error: unknown) => { if (active) setErrors((current) => ({ ...current, summary: getApiErrorMessage(error) })) }),
-      getMarketData(ticker, dateYearsAgo(2)).then((response) => { if (active) setMarket(response) }).catch((error: unknown) => { if (active) setErrors((current) => ({ ...current, history: getApiErrorMessage(error) })) }),
+      getMarketSummary(ticker, forceRefresh).then((response) => { if (active) setSummary(response) }).catch((error: unknown) => { if (active) setErrors((current) => ({ ...current, summary: getApiErrorMessage(error) })) }),
+      getMarketData(ticker, dateYearsAgo(2), forceRefresh).then((response) => { if (active) setMarket(response) }).catch((error: unknown) => { if (active) setErrors((current) => ({ ...current, history: getApiErrorMessage(error) })) }),
       getTrendForecast(ticker).then((response) => { if (active) setTrend(response) }).catch((error: unknown) => { if (active) setErrors((current) => ({ ...current, trend: getApiErrorMessage(error) })) }),
       getVolatilityForecast(ticker).then((response) => { if (active) setVolatility(response) }).catch((error: unknown) => { if (active) setErrors((current) => ({ ...current, volatility: getApiErrorMessage(error) })) }),
     ]

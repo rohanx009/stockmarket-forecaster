@@ -16,8 +16,8 @@ from app.data.upload_store import load_uploaded_ohlcv
 
 logger = logging.getLogger(__name__)
 
-# In-memory TTL cache: max 128 tickers, TTL from settings
-_cache: TTLCache = TTLCache(maxsize=128, ttl=settings.CACHE_TTL_SECONDS)
+# In-memory TTL cache: max 128 tickers, capped at 60s for live intraday updates
+_cache: TTLCache = TTLCache(maxsize=128, ttl=min(settings.CACHE_TTL_SECONDS, 60))
 
 REQUIRED_COLUMNS = {"Open", "High", "Low", "Close", "Volume"}
 DEFAULT_START = settings.DATA_START_DATE
@@ -25,6 +25,17 @@ DEFAULT_START = settings.DATA_START_DATE
 
 def _cache_key(ticker: str, start: str, end: str) -> str:
     return f"{ticker}|{start}|{end}"
+
+
+def _inclusive_yf_end(end: Optional[str]) -> Optional[str]:
+    """Advance an explicit YYYY-MM-DD end date by 1 day because yfinance treats `end` as exclusive."""
+    if not end:
+        return None
+    try:
+        parsed = datetime.date.fromisoformat(end.strip()[:10])
+        return (parsed + datetime.timedelta(days=1)).isoformat()
+    except ValueError:
+        return end
 
 
 def fetch_ohlcv(
@@ -42,8 +53,8 @@ def fetch_ohlcv(
     Raises ValueError if the ticker is invalid or data unavailable.
     Never returns synthetic or simulated data.
     """
-    end = end or datetime.date.today().isoformat()
-    key = _cache_key(ticker, start, end)
+    end_key = end or "latest"
+    key = _cache_key(ticker, start, end_key)
 
     uploaded = load_uploaded_ohlcv(ticker)
     if uploaded is not None:
@@ -58,20 +69,22 @@ def fetch_ohlcv(
         return uploaded.copy()
 
     if not force_refresh and key in _cache:
-        logger.info("Cache hit for %s (%s → %s)", ticker, start, end)
+        logger.info("Cache hit for %s (%s → %s)", ticker, start, end_key)
         return _cache[key].copy()
 
-    logger.info("Fetching %s from Yahoo Finance (%s → %s) …", ticker, start, end)
+    logger.info("Fetching %s from Yahoo Finance (%s → %s) …", ticker, start, end_key)
     try:
-        raw = yf.download(
-            ticker,
-            start=start,
-            end=end,
-            auto_adjust=False,
-            progress=False,
-            threads=False,
-            timeout=10,
-        )
+        download_kwargs = {
+            "start": start,
+            "auto_adjust": False,
+            "progress": False,
+            "threads": False,
+            "timeout": 10,
+        }
+        yf_end = _inclusive_yf_end(end)
+        if yf_end is not None:
+            download_kwargs["end"] = yf_end
+        raw = yf.download(ticker, **download_kwargs)
     except Exception as exc:
         raise ValueError(f"Yahoo Finance request failed for '{ticker}': {exc}") from exc
 

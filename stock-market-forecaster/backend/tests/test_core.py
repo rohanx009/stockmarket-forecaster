@@ -431,3 +431,39 @@ async def test_live_market_news_parses_sorts_deduplicates_and_handles_outage(mon
     with pytest.raises(HTTPException) as outage:
         await news.get_market_news(category="all", limit=10, refresh=True)
     assert outage.value.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_fetch_ohlcv_omits_exclusive_end_cutoff_and_forwards_force_refresh(monkeypatch):
+    from app.api import market
+    from app.data import fetcher
+
+    calls = []
+    sample_df = make_ohlcv(60)
+
+    def fake_download(ticker, **kwargs):
+        calls.append((ticker, kwargs))
+        return sample_df.copy()
+
+    fetcher._cache.clear()
+    monkeypatch.setattr(fetcher, "load_uploaded_ohlcv", lambda _t: None)
+    monkeypatch.setattr(fetcher.yf, "download", fake_download)
+
+    df_live = fetcher.fetch_ohlcv("LIVETEST", start="2026-12-01")
+    assert len(df_live) == 60
+    assert "end" not in calls[-1][1]
+
+    fetcher.fetch_ohlcv("LIVETEST", start="2026-12-01", end="2026-12-16")
+    assert calls[-1][1]["end"] == "2026-12-17"
+
+    forwarded = []
+    monkeypatch.setattr(market, "has_uploaded_ohlcv", lambda _t: False)
+    monkeypatch.setattr(market, "get_ticker_info", lambda t: {"ticker": t, "name": t, "currency": "USD"})
+
+    def fake_fetch(ticker, start="2010-01-01", end=None, force_refresh=False):
+        forwarded.append((ticker, force_refresh))
+        return sample_df
+
+    monkeypatch.setattr(market, "fetch_ohlcv", fake_fetch)
+    await market.get_summary("LIVETEST", force_refresh=True)
+    assert forwarded[-1] == ("LIVETEST", True)

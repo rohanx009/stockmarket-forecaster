@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { RefreshCw } from 'lucide-react'
 import { Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis, AreaChart } from 'recharts'
 import type { IndicatorResponse, MarketDataResponse } from '@/types'
 import { getApiErrorMessage, getIndicators, getMarketData } from '@/services/api'
@@ -17,15 +18,36 @@ export function MarketAnalysisPage() {
   const [marketError, setMarketError] = useState('')
   const [loading, setLoading] = useState(true)
   const [chartMode, setChartMode] = useState<'candles' | 'line'>('candles')
+  const [refreshCount, setRefreshCount] = useState(0)
+
+  useEffect(() => {
+    setRefreshCount(0)
+  }, [ticker])
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        setRefreshCount((count) => count + 1)
+      }
+    }, 60_000)
+    return () => window.clearInterval(timer)
+  }, [ticker])
 
   useEffect(() => {
     let active = true
+    const forceRefresh = refreshCount > 0
     setLoading(true)
     setError('')
     setMarketError('')
-    setIndicators(undefined)
-    setMarket(undefined)
-    Promise.allSettled([getIndicators(ticker, 252), getMarketData(ticker, dateYearsAgo(2))]).then(([indicatorResult, marketResult]) => {
+    if (refreshCount === 0) {
+      setIndicators(undefined)
+      setMarket(undefined)
+    }
+    Promise.allSettled([
+      getIndicators(ticker, 252, forceRefresh),
+      getMarketData(ticker, dateYearsAgo(2), forceRefresh),
+    ]).then(([indicatorResult, marketResult]) => {
       if (!active) return
       if (indicatorResult.status === 'fulfilled') setIndicators(indicatorResult.value)
       else setError(getApiErrorMessage(indicatorResult.reason))
@@ -35,7 +57,7 @@ export function MarketAnalysisPage() {
       if (active) setLoading(false)
     })
     return () => { active = false }
-  }, [ticker])
+  }, [ticker, refreshCount])
 
   const rows = useMemo(() => indicators?.data.map((row) => ({ ...row, date: row.date.slice(5) })) ?? [], [indicators])
   const latest = rows[rows.length - 1]
@@ -48,7 +70,25 @@ export function MarketAnalysisPage() {
 
   return (
     <div className="page-stack" aria-busy={loading}>
-      <SectionHeading eyebrow={`Technical Study · ${ticker}`} title="Market analysis" action={<span className="small-chip">Daily · 252 sessions</span>} />
+      <SectionHeading
+        eyebrow={`Technical Study · ${ticker}`}
+        title="Market analysis"
+        action={
+          <div className="card-action-group">
+            <span className="small-chip">Daily · 252 sessions</span>
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => setRefreshCount((count) => count + 1)}
+              disabled={loading}
+              aria-label="Refresh market analysis data"
+              title="Refresh market analysis data"
+            >
+              <RefreshCw size={15} className={loading ? 'spin-icon' : ''} aria-hidden="true" />
+            </button>
+          </div>
+        }
+      />
       {loading && <DashboardSkeleton />}
       {error && <ErrorState message={`Could not load indicators: ${error}`} />}
       {!loading && !error && !rows.length && <EmptyState>No indicator history is available for this symbol.</EmptyState>}

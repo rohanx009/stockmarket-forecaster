@@ -45,7 +45,7 @@ async def get_market_data(
     force_refresh: bool = Query(False),
 ):
     try:
-        df = fetch_ohlcv(ticker.upper(), start=start or "2010-01-01", end=end, force_refresh=force_refresh)
+        df = fetch_ohlcv(ticker.upper(), start=start or "2010-01-01", end=end, force_refresh=(force_refresh is True))
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
@@ -88,9 +88,9 @@ async def get_market_data(
 
 
 @router.get("/summary/{ticker}")
-async def get_summary(ticker: str):
+async def get_summary(ticker: str, force_refresh: bool = Query(False)):
     try:
-        df = fetch_ohlcv(ticker.upper())
+        df = fetch_ohlcv(ticker.upper(), force_refresh=(force_refresh is True))
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
@@ -100,6 +100,8 @@ async def get_summary(ticker: str):
     prev   = df.iloc[-2]
     price_change = float(latest["Close"] - prev["Close"])
     pct_change   = float(price_change / prev["Close"] * 100)
+    vol_raw = latest.get("Volume", 0)
+    vol_int = int(vol_raw) if vol_raw is not None and np.isfinite(float(vol_raw)) else 0
     uploaded = has_uploaded_ohlcv(ticker)
     info = {"name": ticker.upper(), "currency": "USD"} if uploaded else get_ticker_info(ticker.upper())
 
@@ -111,11 +113,11 @@ async def get_summary(ticker: str):
         "previous_close": round(float(prev["Close"]), 4),
         "price_change": round(price_change, 4),
         "pct_change": round(pct_change, 4),
-        "volume": int(latest["Volume"]),
+        "volume": vol_int,
         "last_trading_date": df.index[-1].strftime("%Y-%m-%d"),
         "all_time_high": round(float(df["High"].max()), 4),
         "all_time_low":  round(float(df["Low"].min()), 4),
-        "avg_volume_30d": int(df["Volume"].tail(30).mean()),
+        "avg_volume_30d": int(df["Volume"].tail(30).fillna(0).mean()),
         "data_start": df.index[0].strftime("%Y-%m-%d"),
         "total_sessions": len(df),
         "source": "Uploaded CSV" if uploaded else "Yahoo Finance",
@@ -129,9 +131,15 @@ async def get_indicators(
     start: Optional[str] = Query(None),
     end: Optional[str] = Query(None),
     limit: int = Query(252, ge=50, le=2000),
+    force_refresh: bool = Query(False),
 ):
     try:
-        df = fetch_ohlcv(ticker.upper(), start=start or "2010-01-01", end=end)
+        df = fetch_ohlcv(
+            ticker.upper(),
+            start=start or "2010-01-01",
+            end=end,
+            force_refresh=(force_refresh is True),
+        )
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
