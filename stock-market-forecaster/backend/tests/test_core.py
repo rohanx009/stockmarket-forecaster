@@ -467,3 +467,37 @@ async def test_fetch_ohlcv_omits_exclusive_end_cutoff_and_forwards_force_refresh
     monkeypatch.setattr(market, "fetch_ohlcv", fake_fetch)
     await market.get_summary("LIVETEST", force_refresh=True)
     assert forwarded[-1] == ("LIVETEST", True)
+
+
+class TestInvestmentDecision:
+    @staticmethod
+    def _trend(*probs):
+        return {"all_models": {
+            f"m{i}": {"label": max(p, key=p.get), "probabilities": p} for i, p in enumerate(probs)
+        } | {"lstm": {"label": "N/A", "probabilities": {}}}}
+
+    UP = {"UP": 0.6, "SIDEWAYS": 0.2, "DOWN": 0.2}
+    DOWN = {"UP": 0.2, "SIDEWAYS": 0.2, "DOWN": 0.6}
+    FLAT = {"UP": 0.3, "SIDEWAYS": 0.4, "DOWN": 0.3}
+
+    def test_invest_when_models_lean_up_and_risk_normal(self):
+        from app.forecasting.orchestrator import investment_decision
+        r = investment_decision(self._trend(self.UP, self.UP, self.FLAT), {"volatility_regime": "NORMAL"})
+        assert r["decision"] == "INVEST"
+        assert r["models_used"] == ["m0", "m1", "m2"]  # untrained LSTM ignored
+
+    def test_wait_when_up_but_high_risk(self):
+        from app.forecasting.orchestrator import investment_decision
+        assert investment_decision(self._trend(self.UP, self.UP), {"volatility_regime": "HIGH"})["decision"] == "WAIT"
+
+    def test_avoid_when_models_lean_down(self):
+        from app.forecasting.orchestrator import investment_decision
+        assert investment_decision(self._trend(self.DOWN, self.DOWN, self.UP), None)["decision"] == "AVOID"
+
+    def test_wait_when_models_disagree(self):
+        from app.forecasting.orchestrator import investment_decision
+        assert investment_decision(self._trend(self.UP, self.DOWN, self.FLAT), {"volatility_regime": "LOW"})["decision"] == "WAIT"
+
+    def test_na_without_trained_models(self):
+        from app.forecasting.orchestrator import investment_decision
+        assert investment_decision({"all_models": {}}, None)["decision"] == "N/A"

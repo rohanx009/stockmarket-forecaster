@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { ArrowRight, CircleHelp, Play } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import type { MarketSummary, TrendForecast, VolatilityForecast } from '@/types'
-import { getApiErrorMessage, getMarketSummary, getTrendForecast, getVolatilityForecast, trainModels } from '@/services/api'
+import type { InvestmentDecision, MarketSummary, TrendForecast, VolatilityForecast } from '@/types'
+import { getApiErrorMessage, getInvestmentDecision, getMarketSummary, getTrendForecast, getVolatilityForecast, trainModels } from '@/services/api'
 import { useAppContext } from '@/components/AppShell'
 import { Card, DashboardSkeleton, EmptyState, ErrorState, formatNumber, formatPercent, Gauge, SectionHeading } from '@/components/ui'
 
@@ -14,6 +14,7 @@ export function ForecastPage() {
   const [summaryError, setSummaryError] = useState('')
   const [trend, setTrend] = useState<TrendForecast>()
   const [volatility, setVolatility] = useState<VolatilityForecast>()
+  const [decision, setDecision] = useState<InvestmentDecision>()
   const [errors, setErrors] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
   const [training, setTraining] = useState(false)
@@ -28,6 +29,9 @@ export function ForecastPage() {
     setSummaryError('')
     setTrend(undefined)
     setVolatility(undefined)
+    setDecision(undefined)
+    // shortcut: decision endpoint recomputes both forecasts server-side; fold into one call if load time matters
+    getInvestmentDecision(ticker).then((response) => { if (active) setDecision(response) }).catch(() => undefined)
     Promise.allSettled([getTrendForecast(ticker), getVolatilityForecast(ticker)]).then(([trendResult, volatilityResult]) => {
       if (!active) return
       if (trendResult.status === 'fulfilled') setTrend(trendResult.value)
@@ -50,6 +54,7 @@ export function ForecastPage() {
       } else {
         const refreshed = await getTrendForecast(ticker)
         setTrend(refreshed)
+        getInvestmentDecision(ticker).then(setDecision).catch(() => undefined)
       }
     } catch (reason) {
       setTrainError(getApiErrorMessage(reason))
@@ -82,6 +87,17 @@ export function ForecastPage() {
       {trainError && <ErrorState message={`Model training failed: ${trainError}`} />}
       {(trend || volatility) && (
         <>
+          {decision && decision.decision !== 'N/A' && (
+            <Card className="decision-card">
+              <div className="card-heading">
+                <div><p className="eyebrow">Ensemble Decision · all models + risk</p><h3>Should you invest?</h3></div>
+                <span className={`small-chip decision-${decision.decision.toLowerCase()}`}>{decision.decision}</span>
+              </div>
+              <ul className="decision-reasons">
+                {decision.reasons.map((reason) => <li key={reason}>{reason}</li>)}
+              </ul>
+            </Card>
+          )}
           <div className="forecast-page-grid">
             <Card className="forecast-probabilities">
               <div className="card-heading">

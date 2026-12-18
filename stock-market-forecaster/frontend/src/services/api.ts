@@ -2,6 +2,7 @@ import axios from 'axios'
 import type {
   ApiHealth,
   CombinedForecast,
+  InvestmentDecision,
   DatasetQuality,
   IndicatorResponse,
   MarketDataResponse,
@@ -75,6 +76,10 @@ export function getCombinedForecast(ticker: string): Promise<CombinedForecast> {
   return client.post<CombinedForecast>('/forecast/all', null, { params: { ticker } }).then(({ data }) => data)
 }
 
+export function getInvestmentDecision(ticker: string): Promise<InvestmentDecision> {
+  return client.post<InvestmentDecision>('/forecast/decision', null, { params: { ticker } }).then(({ data }) => data)
+}
+
 export function trainModels(ticker: string, task: 'trend' | 'volatility' | 'all' = 'all'): Promise<ModelTrainingResponse> {
   return client.post<ModelTrainingResponse>('/model/train', null, { params: { ticker, task }, timeout: 180_000 }).then(({ data }) => data)
 }
@@ -135,11 +140,23 @@ export async function runModelJobWithProgress<T>(
   let job = await startJob()
   onProgress(job)
 
-  const interval = options?.pollIntervalMs ?? 350
+  const interval = options?.pollIntervalMs ?? 1000
   const fetchStatus = options?.getStatus ?? getModelJobStatus
+  let failures = 0
   while (job.status === 'running') {
-    await waitWithAbort(interval, options?.signal)
-    job = await fetchStatus(job.job_id, options?.signal)
+    await waitWithAbort(interval * (failures + 1), options?.signal)
+    try {
+      job = await fetchStatus(job.job_id, options?.signal)
+      failures = 0
+    } catch (error) {
+      // A dropped poll on a mobile network or a busy server must not kill a training run that is still going.
+      const status = axios.isAxiosError(error) ? error.response?.status : undefined
+      if (isRequestAborted(error) || status === 404) {
+        throw status === 404 ? new Error('The server restarted and lost this training job (it may have run out of memory). Please try again.') : error
+      }
+      if (++failures > 5) throw error
+      continue
+    }
     onProgress(job)
   }
 

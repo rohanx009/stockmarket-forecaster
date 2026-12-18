@@ -173,6 +173,19 @@ export interface CombinedForecast {
   ticker: string
   trend: TrendForecast
   volatility: VolatilityForecast
+  decision: InvestmentDecision
+}
+
+export interface InvestmentDecision {
+  ticker?: string
+  forecast_date?: string
+  decision: 'INVEST' | 'WAIT' | 'AVOID' | 'N/A'
+  reasons: string[]
+  models_used: string[]
+  votes: Partial<Record<'UP' | 'SIDEWAYS' | 'DOWN', number>>
+  avg_probabilities: Partial<Record<'UP' | 'SIDEWAYS' | 'DOWN', number>>
+  edge: number
+  risk_regime: string
 }
 
 export interface ModelTrainingResponse {

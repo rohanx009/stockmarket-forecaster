@@ -560,9 +560,10 @@ a { color: inherit; text-decoration: none; }
   font-weight: 500;
   white-space: nowrap;
 }
-.small-chip.trend-up, .small-chip.regime-low { border-color: rgba(16, 185, 129, 0.25); background: var(--green-soft); }
-.small-chip.trend-down, .small-chip.regime-high { border-color: rgba(244, 63, 94, 0.25); background: var(--red-soft); }
-.small-chip.trend-sideways, .small-chip.regime-normal { border-color: rgba(245, 158, 11, 0.25); background: var(--amber-soft); }
+.small-chip.trend-up, .small-chip.regime-low, .small-chip.decision-invest { border-color: rgba(16, 185, 129, 0.25); background: var(--green-soft); }
+.small-chip.trend-down, .small-chip.regime-high, .small-chip.decision-avoid { border-color: rgba(244, 63, 94, 0.25); background: var(--red-soft); }
+.small-chip.trend-sideways, .small-chip.regime-normal, .small-chip.decision-wait { border-color: rgba(245, 158, 11, 0.25); background: var(--amber-soft); }
+.decision-reasons { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
 
 .forecast-summary-row {
   display: flex;

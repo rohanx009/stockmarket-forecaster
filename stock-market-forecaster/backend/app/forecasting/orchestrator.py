@@ -320,6 +320,60 @@ def forecast_trend(ticker: str, raw_df=None) -> dict:
     }
 
 
+MIN_EDGE = 0.05  # avg P(UP) must beat avg P(DOWN) by 5 points to act
+
+
+def investment_decision(trend: dict, volatility: dict | None) -> dict:
+    """
+    Ensemble decision: soft-vote the trend classifiers' probabilities, then gate on GARCH risk regime.
+    INVEST = models lean UP (majority vote + edge) and risk is not HIGH.
+    AVOID  = models lean DOWN. WAIT = anything else.
+    """
+    models = {
+        name: r for name, r in trend.get("all_models", {}).items()
+        if r.get("probabilities") and r.get("label") not in (None, "N/A")
+    }
+    regime = (volatility or {}).get("volatility_regime", "UNKNOWN")
+    if not models:
+        return {"decision": "N/A", "reasons": ["No trained trend models are available. Train the models first."],
+                "models_used": [], "votes": {}, "avg_probabilities": {}, "edge": 0.0, "risk_regime": regime}
+
+    labels = ("UP", "SIDEWAYS", "DOWN")
+    avg = {l: sum(r["probabilities"].get(l, 0.0) for r in models.values()) / len(models) for l in labels}
+    votes = {l: sum(r["label"] == l for r in models.values()) for l in labels}
+    edge = avg["UP"] - avg["DOWN"]
+    majority = len(models) / 2
+    reasons = [
+        f"{votes['UP']} of {len(models)} models predict UP, {votes['DOWN']} DOWN, {votes['SIDEWAYS']} SIDEWAYS.",
+        f"Average probability: UP {avg['UP']:.0%}, DOWN {avg['DOWN']:.0%} (edge {edge:+.0%}).",
+        f"GARCH risk regime: {regime}.",
+    ]
+
+    if edge >= MIN_EDGE and votes["UP"] >= majority:
+        if regime == "HIGH":
+            decision = "WAIT"
+            reasons.append("Models lean UP, but volatility is HIGH, so the risk outweighs the signal.")
+        else:
+            decision = "INVEST"
+            reasons.append("Most models lean UP and risk is acceptable.")
+    elif edge <= -MIN_EDGE and votes["DOWN"] >= majority:
+        decision = "AVOID"
+        reasons.append("Most models lean DOWN.")
+    else:
+        decision = "WAIT"
+        reasons.append("The models do not agree strongly enough on a direction.")
+
+    return {
+        "decision": decision,
+        "reasons": reasons,
+        "models_used": list(models),
+        "votes": votes,
+        "avg_probabilities": {l: round(p, 4) for l, p in avg.items()},
+        "edge": round(edge, 4),
+        "risk_regime": regime,
+    }
+
+
 def forecast_volatility(ticker: str, raw_df=None) -> dict:
     """
     Produce volatility forecasts for the next 1 and 5 trading days.
