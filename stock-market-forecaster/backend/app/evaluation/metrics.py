@@ -20,10 +20,10 @@ from sklearn.metrics import (
 LABEL_MAP = {0: "DOWN", 1: "SIDEWAYS", 2: "UP"}
 
 
-def classification_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict:
+def classification_metrics(y_true: np.ndarray, y_pred: np.ndarray, label_map: dict = LABEL_MAP) -> dict:
     acc = float(accuracy_score(y_true, y_pred))
     labels = sorted(np.unique(np.concatenate([y_true, y_pred])).tolist())
-    target_names = [LABEL_MAP.get(int(l), str(l)) for l in labels]
+    target_names = [label_map.get(int(l), str(l)) for l in labels]
 
     return {
         "accuracy": round(acc, 4),
@@ -34,7 +34,7 @@ def classification_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict:
         "confusion_matrix": confusion_matrix(y_true, y_pred, labels=labels).tolist(),
         "confusion_labels": target_names,
         "per_class": {
-            LABEL_MAP.get(int(l), str(l)): {
+            label_map.get(int(l), str(l)): {
                 "precision": round(float(precision_score(y_true, y_pred, labels=[l], average="micro", zero_division=0)), 4),
                 "recall":    round(float(recall_score(y_true, y_pred, labels=[l], average="micro", zero_division=0)), 4),
                 "f1":        round(float(f1_score(y_true, y_pred, labels=[l], average="micro", zero_division=0)), 4),

@@ -142,6 +142,12 @@ export function ForecastPage() {
                   <RiskBand label="1-day range" value={volatility.best_vol_1d} horizon={1} close={trend?.latest_close ?? summary?.latest_close ?? 0} />
                   <RiskBand label="5-day range" value={volatility.best_vol_5d} horizon={5} close={trend?.latest_close ?? summary?.latest_close ?? 0} />
                   <div className="forecast-summary-row"><span>Historical annualized reference</span><strong>{formatPercent(volatility.historical_vol_ann * 100)}</strong></div>
+                  {volatility.risk_20d && (
+                    <div className="forecast-summary-row">
+                      <span>Next {volatility.risk_20d.horizon_days} days risk · tested {formatPercent(volatility.risk_20d.test_accuracy * 100)} accurate (baseline {formatPercent(volatility.risk_20d.baseline_accuracy * 100)})</span>
+                      <strong className={`small-chip regime-${volatility.risk_20d.label.toLowerCase()}`}>{volatility.risk_20d.label} · {formatPercent(volatility.risk_20d.probability_high * 100)} chance high</strong>
+                    </div>
+                  )}
                 </div>
               ) : <p className="inline-note">Volatility estimates are unavailable for this request.</p>}
               <div className="risk-caption"><CircleHelp size={15} aria-hidden="true" /> Bands use annualized volatility scaled by √252 and are illustrative, not price targets.</div>

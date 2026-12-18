@@ -12,9 +12,13 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
+import numpy as np
+
 from fastapi import APIRouter, HTTPException, Query
 
 from app.data.fetcher import fetch_ohlcv
+from app.models.risk_model import train_risk_model
+from app.models.volatility_models import evaluate_volatility_models
 from app.forecasting.orchestrator import (
     TREND_TRAINING_STEPS,
     VOLATILITY_TRAINING_STEPS,
@@ -107,6 +111,22 @@ def _update_job_progress(
                 break
 
 
+def _volatility_scores(ticker: str, df) -> dict:
+    """Holdout scores for GARCH, volatility baselines and the 20-day risk model; never fails the trend comparison."""
+    out = {}
+    try:
+        out.update(evaluate_volatility_models(np.log(df["Close"]).diff().values))
+    except Exception as e:
+        logger.warning("Volatility evaluation skipped: %s", e)
+        out["garch"] = {"model_name": "GARCH(1,1)", "error": str(e)}
+    try:
+        out.update(train_risk_model(ticker, df))
+    except Exception as e:
+        logger.warning("Risk model evaluation skipped: %s", e)
+        out["risk_model"] = {"model_name": "Risk 20d (Random Forest)", "error": str(e)}
+    return out
+
+
 def _run_training_job(job_id: str, ticker: str, mode: str, start: Optional[str] = None) -> None:
     fetch_end = 10 if mode == "volatility" else (6 if mode == "all" else 8)
     try:
@@ -129,7 +149,7 @@ def _run_training_job(job_id: str, ticker: str, mode: str, start: Optional[str] 
                     detail=ev.get("detail"),
                 ),
             )
-            payload = {"ticker": ticker, "comparison": trend_res["models"]}
+            payload = {"ticker": ticker, "comparison": {**trend_res["models"], **_volatility_scores(ticker, df)}}
         else:
             results = {}
             prefix = "trend:" if mode == "all" else ""
@@ -287,7 +307,7 @@ async def model_comparison(ticker: str):
             _executor,
             lambda: train_all_trend_models(ticker.upper(), raw_df=df),
         )
-        return {"ticker": ticker.upper(), "comparison": result["models"]}
+        return {"ticker": ticker.upper(), "comparison": {**result["models"], **_volatility_scores(ticker.upper(), df)}}
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:

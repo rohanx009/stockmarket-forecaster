@@ -120,6 +120,15 @@ export interface VolatilityForecast {
   best_vol_5d: number
   volatility_regime: 'LOW' | 'NORMAL' | 'HIGH'
   historical_vol_ann: number
+  risk_20d?: RiskPrediction | null
+}
+
+export interface RiskPrediction {
+  label: 'LOW' | 'HIGH'
+  probability_high: number
+  horizon_days: number
+  test_accuracy: number
+  baseline_accuracy: number
 }
 
 export interface ModelMetrics {
@@ -131,6 +140,10 @@ export interface ModelMetrics {
   f1_weighted?: number
   confusion_matrix?: number[][]
   confusion_labels?: string[]
+  rmse?: number
+  mae?: number
+  qlike?: number
+  test_days?: number
   error?: string
 }
 
@@ -186,6 +199,7 @@ export interface InvestmentDecision {
   avg_probabilities: Partial<Record<'UP' | 'SIDEWAYS' | 'DOWN', number>>
   edge: number
   risk_regime: string
+  risk_20d?: RiskPrediction | null
 }
 
 export interface ModelTrainingResponse {

@@ -501,3 +501,67 @@ class TestInvestmentDecision:
     def test_na_without_trained_models(self):
         from app.forecasting.orchestrator import investment_decision
         assert investment_decision({"all_models": {}}, None)["decision"] == "N/A"
+
+
+class TestVolatilityEvaluation:
+    def test_scores_garch_and_baselines_on_holdout(self):
+        from app.models.volatility_models import evaluate_volatility_models
+        rng = np.random.default_rng(0)
+        r = rng.normal(0, 0.01, 2000)
+        out = evaluate_volatility_models(r)
+        assert set(out) == {"garch", "naive_persistence", "moving_average"}
+        for m in out.values():
+            assert "error" not in m and m["test_days"] == 300
+            assert m["rmse"] > 0 and m["mae"] > 0 and np.isfinite(m["qlike"])
+
+    def test_forecast_uses_only_past_returns(self):
+        from app.models.volatility_models import evaluate_volatility_models
+        rng = np.random.default_rng(1)
+        r = rng.normal(0, 0.01, 2000)
+        shocked = r.copy(); shocked[-1] = 0.5  # a huge move on the final day only
+        a, b = evaluate_volatility_models(r), evaluate_volatility_models(shocked)
+        # the final day's error grows, but no forecast may "see" it: MA error changes only via that one day
+        assert b["moving_average"]["mae"] > a["moving_average"]["mae"]
+        pred = np.std(r[-21:-1])  # last-day MA forecast must come from the 20 earlier days only
+        expected = (abs(0.5 - pred) - abs(abs(r[-1]) - pred)) / 300
+        assert abs((b["moving_average"]["mae"] - a["moving_average"]["mae"]) - expected) < 1e-6
+
+    def test_short_history_rejected(self):
+        from app.models.volatility_models import evaluate_volatility_models
+        with pytest.raises(ValueError):
+            evaluate_volatility_models(np.zeros(100))
+
+
+class TestRiskModel:
+    @staticmethod
+    def _clustered_ohlcv(n=2500, seed=0):
+        # volatility switches between calm and stormy blocks, so future risk is learnable
+        rng = np.random.default_rng(seed)
+        sigma = np.repeat(rng.choice([0.007, 0.025], size=n // 50 + 1), 50)[:n]
+        close = 100 * np.exp(np.cumsum(rng.normal(0, sigma)))
+        idx = pd.bdate_range("2010-01-01", periods=n)
+        return pd.DataFrame({"Open": close, "High": close * (1 + sigma), "Low": close * (1 - sigma),
+                             "Close": close, "Volume": rng.integers(1e6, 2e6, n)}, index=idx)
+
+    def test_train_scores_holdout_and_beats_baseline(self, tmp_path, monkeypatch):
+        import app.models.risk_model as rm
+        monkeypatch.setattr(rm, "MODEL_PATH", lambda t: tmp_path / f"{t}.pkl")
+        out = rm.train_risk_model("SYN", self._clustered_ohlcv())
+        assert out["risk_model"]["confusion_labels"] == ["LOW", "HIGH"]
+        assert out["risk_model"]["accuracy"] > out["risk_baseline"]["accuracy"]
+        pred = rm.predict_risk("SYN", self._clustered_ohlcv())
+        assert pred["label"] in ("LOW", "HIGH") and 0 <= pred["probability_high"] <= 1
+
+    def test_target_uses_future_window_only(self):
+        from app.models.risk_model import HORIZON, build_risk_features
+        d = build_risk_features(self._clustered_ohlcv(600))
+        assert d["target"].iloc[-HORIZON:].isna().all()  # no label without a full future window
+
+    def test_decision_uses_risk_model_over_garch(self):
+        from app.forecasting.orchestrator import investment_decision
+        up = {"UP": 0.6, "SIDEWAYS": 0.2, "DOWN": 0.2}
+        trend = {"all_models": {"a": {"label": "UP", "probabilities": up}, "b": {"label": "UP", "probabilities": up}}}
+        high = {"label": "HIGH", "probability_high": 0.8}
+        low = {"label": "LOW", "probability_high": 0.2}
+        assert investment_decision(trend, {"volatility_regime": "NORMAL", "risk_20d": high})["decision"] == "WAIT"
+        assert investment_decision(trend, {"volatility_regime": "HIGH", "risk_20d": low})["decision"] == "INVEST"

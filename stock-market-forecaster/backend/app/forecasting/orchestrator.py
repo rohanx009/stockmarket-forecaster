@@ -334,6 +334,10 @@ def investment_decision(trend: dict, volatility: dict | None) -> dict:
         if r.get("probabilities") and r.get("label") not in (None, "N/A")
     }
     regime = (volatility or {}).get("volatility_regime", "UNKNOWN")
+    risk_20d = (volatility or {}).get("risk_20d") or {}
+    high_risk = risk_20d.get("label") == "HIGH" if risk_20d else regime == "HIGH"
+    risk_note = (f"20-day risk model: {risk_20d['label']} ({risk_20d['probability_high']:.0%} chance of high risk)."
+                 if risk_20d else f"GARCH risk regime: {regime}.")
     if not models:
         return {"decision": "N/A", "reasons": ["No trained trend models are available. Train the models first."],
                 "models_used": [], "votes": {}, "avg_probabilities": {}, "edge": 0.0, "risk_regime": regime}
@@ -346,13 +350,13 @@ def investment_decision(trend: dict, volatility: dict | None) -> dict:
     reasons = [
         f"{votes['UP']} of {len(models)} models predict UP, {votes['DOWN']} DOWN, {votes['SIDEWAYS']} SIDEWAYS.",
         f"Average probability: UP {avg['UP']:.0%}, DOWN {avg['DOWN']:.0%} (edge {edge:+.0%}).",
-        f"GARCH risk regime: {regime}.",
+        risk_note,
     ]
 
     if edge >= MIN_EDGE and votes["UP"] >= majority:
-        if regime == "HIGH":
+        if high_risk:
             decision = "WAIT"
-            reasons.append("Models lean UP, but volatility is HIGH, so the risk outweighs the signal.")
+            reasons.append("Models lean UP, but risk is HIGH, so the risk outweighs the signal.")
         else:
             decision = "INVEST"
             reasons.append("Most models lean UP and risk is acceptable.")
@@ -371,6 +375,7 @@ def investment_decision(trend: dict, volatility: dict | None) -> dict:
         "avg_probabilities": {l: round(p, 4) for l, p in avg.items()},
         "edge": round(edge, 4),
         "risk_regime": regime,
+        "risk_20d": risk_20d or None,
     }
 
 
@@ -429,4 +434,14 @@ def forecast_volatility(ticker: str, raw_df=None) -> dict:
         "best_vol_5d": round(garch["vol_5d_ann"], 4),
         "volatility_regime": regime,
         "historical_vol_ann": round(hist_vol, 4),
+        "risk_20d": _safe_risk(ticker, raw_df),
     }
+
+
+def _safe_risk(ticker: str, raw_df) -> dict | None:
+    try:
+        from app.models.risk_model import predict_risk
+        return predict_risk(ticker, raw_df)
+    except Exception as e:
+        logger.warning("20-day risk prediction unavailable for %s: %s", ticker, e)
+        return None

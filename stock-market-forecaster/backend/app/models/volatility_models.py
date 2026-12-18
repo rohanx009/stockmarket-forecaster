@@ -160,3 +160,37 @@ def moving_average_vol(log_returns: np.ndarray, window: int = 20) -> dict:
         "vol_1d_ann": round(vol, 6),
         "vol_5d_ann": round(vol, 6),
     }
+
+
+def evaluate_volatility_models(log_returns: np.ndarray, test_share: float = 0.15) -> dict:
+    """
+    Holdout scores for GARCH(1,1) and the two baselines on the last `test_share` of days.
+    Each day's forecast uses only earlier returns; GARCH parameters are fitted on the training days only.
+    Target: realised next-day move |r_t|. RMSE/MAE compare daily sigma with |r_t|; QLIKE compares variance with r_t².
+    """
+    from app.evaluation.metrics import mae, qlike, rmse
+
+    r = log_returns[~np.isnan(log_returns)]
+    start = int(len(r) * (1 - test_share))
+    if start < 260 or len(r) - start < 20:
+        raise ValueError("Not enough history to evaluate volatility models.")
+    actual = np.abs(r[start:])
+
+    def score(name: str, sigma: np.ndarray) -> dict:
+        return {"model_name": name, "rmse": round(rmse(actual, sigma), 6), "mae": round(mae(actual, sigma), 6),
+                "qlike": round(qlike(actual, sigma ** 2), 6), "test_days": int(len(actual))}
+
+    out = {}
+    try:
+        from arch import arch_model
+        params = arch_model(r[:start] * 100, vol="Garch", p=1, q=1, dist="normal").fit(disp="off", show_warning=False).params
+        # Run the train-fitted model over the full series: conditional_volatility[t] uses returns up to t-1 only.
+        cond = arch_model(r * 100, vol="Garch", p=1, q=1, dist="normal").fix(params).conditional_volatility
+        out["garch"] = score("GARCH(1,1)", np.asarray(cond)[start:] / 100)
+    except Exception as e:
+        logger.warning("GARCH holdout evaluation failed: %s", e)
+        out["garch"] = {"model_name": "GARCH(1,1)", "error": f"GARCH evaluation failed: {e}"}
+
+    out["naive_persistence"] = score("Naive Persistence", np.array([np.std(r[t - 5:t]) for t in range(start, len(r))]))
+    out["moving_average"] = score("Moving Average", np.array([np.std(r[t - 20:t]) for t in range(start, len(r))]))
+    return out

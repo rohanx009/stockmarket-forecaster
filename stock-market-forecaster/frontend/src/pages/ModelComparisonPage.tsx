@@ -11,11 +11,13 @@ import {
 import { useAppContext } from '@/components/AppShell'
 import { Card, EmptyState, ErrorState, formatPercent, SectionHeading, TrainingProgressCard } from '@/components/ui'
 
-const modelOrder = ['logistic_regression', 'random_forest', 'xgboost', 'lstm', 'naive_baseline', 'garch', 'naive_persistence', 'moving_average']
+const modelOrder = ['logistic_regression', 'random_forest', 'xgboost', 'lstm', 'naive_baseline', 'risk_model', 'risk_baseline', 'garch', 'naive_persistence', 'moving_average']
 const unavailableModelNames: Record<string, string> = {
   garch: 'GARCH(1,1)',
   naive_persistence: 'Naive Persistence',
   moving_average: 'Moving Average',
+  risk_model: 'Risk 20d (Random Forest)',
+  risk_baseline: 'Risk 20d baseline (majority)',
 }
 
 function createInitialJob(ticker: string, mode: string, stage: string): ModelTrainingJob {
@@ -146,7 +148,7 @@ export function ModelComparisonPage() {
         }
       />
       <div className="notice-banner" role="note">
-        Evaluation trains models on demand and may take a few minutes. The endpoint currently returns classification metrics; volatility-model RMSE, MAE, and QLIKE scores are not exposed by this API.
+        Evaluation trains models on demand and may take a few minutes. Trend models are scored on classification metrics; GARCH and the volatility baselines are scored with RMSE, MAE and QLIKE on the same held-out period (lower is better).
       </div>
       {loading && comparisonJob && <TrainingProgressCard title={`Evaluating ${ticker} trend models`} job={comparisonJob} />}
       {error && <ErrorState message={`Comparison failed: ${error}`} />}
@@ -191,9 +193,9 @@ export function ModelComparisonPage() {
                           <td>{hasClassification ? formatPercent((model.f1_weighted ?? 0) * 100) : '—'}</td>
                           <td>{hasClassification ? formatPercent((model.precision_macro ?? 0) * 100) : '—'}</td>
                           <td>{hasClassification ? formatPercent((model.recall_macro ?? 0) * 100) : '—'}</td>
-                          <td>—</td>
-                          <td>—</td>
-                          <td>—</td>
+                          <td>{model.rmse === undefined ? '—' : `${(model.rmse * 100).toFixed(3)}%`}</td>
+                          <td>{model.mae === undefined ? '—' : `${(model.mae * 100).toFixed(3)}%`}</td>
+                          <td>{model.qlike === undefined ? '—' : model.qlike.toFixed(3)}</td>
                           <td>
                             {model.confusion_matrix ? (
                               <button
@@ -224,7 +226,7 @@ export function ModelComparisonPage() {
             </div>
           </Card>
           {!models.some((key) => result.comparison[key].accuracy !== undefined) && <EmptyState>No classification metrics were returned by the API.</EmptyState>}
-          <div className="comparison-footnote"><strong>Volatility models:</strong> GARCH, naive persistence, and moving-average forecasts are provided by the backend, but this comparison endpoint does not return their holdout metrics. A dash means not reported, not zero.</div>
+          <div className="comparison-footnote"><strong>Risk 20d:</strong> predicts whether the next 20 trading days will be riskier (HIGH) or calmer (LOW) than the stock's normal 1-year volatility, scored on the newest days after a 20-day gap. Compare it with its majority baseline. <strong>Volatility models:</strong> GARCH(1,1), naive persistence (last 5 days) and moving average (last 20 days) each forecast every test day's volatility from earlier days only, and are scored against the actual next-day move. RMSE and MAE are in daily % points; QLIKE is the standard volatility loss. Lower is better for all three. A dash means not reported, not zero.</div>
         </>
       )}
       {!loading && !error && !result && <EmptyState>Run an evaluation to inspect the model comparison returned by the backend.</EmptyState>}
